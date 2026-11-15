@@ -127,12 +127,29 @@ try {
   character.stopAllAnimations();
 
   character.playAnimation('base', { loopMode: 'repeat' });
-  character.setAU(200, 0.8); step(0.001); near(value(), 0.5);
+  step(0); near(value(), 0.2);
+  const lockedAU = character.getAU(200);
+  for (const write of [() => character.setAU(200, 0.8), () => character.transitionAU(200, 0.4, 1000)]) {
+    assert.throws(write, error => error.code === 'LIVE_CONTROL_LOCKED'
+      && error.availability.blockers.some(blocker => blocker.name === 'base'));
+  }
+  assert.equal(character.getAU(200), lockedAU, 'rejected writes retain canonical AU state');
+  step(0); near(value(), 0.2);
+  character.stopAnimation('base');
+  assert.equal(character.getLiveControlAvailability({ kind: 'au', id: 200 }).available, true);
+  // Admit the live transition before the caller clip acquires its target.
+  // Existing native transitions may continue blending beneath later playback.
+  character.setAU(200, 0.8); step(0.001); near(value(), 0.8);
   character.transitionAU(200, 0.4, 1000);
+  character.playAnimation('base', { loopMode: 'repeat' });
   step(0); near(value(), 0.5);
   step(0.5); near(value(), 0.4);
   step(0.5); near(value(), 0.3);
+  // Release ownership before issuing another live command, then prove that
+  // its native fade still blends with the re-admitted constant clip.
+  character.stopAnimation('base');
   const mixedRelease = character.transitionAU(200, 0, 1000);
+  character.playAnimation('base', { loopMode: 'repeat' });
   step(0); near(value(), 0.3);
   step(0.5); near(value(), (0.2 + 0.4 * 0.5) / 1.5);
   mixedRelease.pause(); step(1); near(value(), (0.2 + 0.4 * 0.5) / 1.5);
