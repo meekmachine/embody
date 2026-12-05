@@ -299,7 +299,6 @@ impl NativePlaybackSession {
         let mut batch = Batch { handle: Some(handle.clone()), ..Batch::default() };
         // Every fallible validation is above replacement; invalid plays must
         // leave both the old action and its resource ownership unchanged.
-        if let Some(replaced) = options.replace { self.release(&replaced, "replaced", &mut batch); }
         self.next_handle = next_handle;
         self.resources.insert(handle.clone(), PlaybackResource {
             duration_seconds: clip.duration_seconds, final_pose: options.final_pose, completed: false,
@@ -311,6 +310,11 @@ impl NativePlaybackSession {
                 looping, final_pose: options.final_pose,
             },
         });
+        // Native mixers may compact their active-action array on release.
+        // Activate the incoming action first so it takes the outgoing slot,
+        // preserving the composition order of overlapping additive rotations.
+        // A successful batch runs both commands without a sampled overlap.
+        if let Some(replaced) = options.replace { self.release(&replaced, "replaced", &mut batch); }
         Ok(batch)
     }
 
@@ -570,7 +574,8 @@ mod tests {
             assert!(session.resource(&first).is_ok());
         }
         let replaced = value(play(&mut session, json!({"replace":first})));
-        assert_eq!(replaced["commands"][0], json!({"type":"release","handle":first}));
+        assert_eq!(replaced["commands"][0]["type"], "play");
+        assert_eq!(replaced["commands"][1], json!({"type":"release","handle":first}));
         assert_eq!(replaced["events"], json!([{"type":"cancelled","handle":first,"reason":"replaced"}]));
         assert!(session.resource(&first).is_err());
         assert!(session.resource(&overlap).is_ok());
@@ -622,7 +627,8 @@ mod tests {
             // A replacement left an active resource; remove it before the next case.
             if release == "replace" { session.dispose_inner(); session = super::tests::session(); }
             assert!(batch.events.is_empty());
-            assert!(matches!(&batch.commands[0], NativeCommand::Release { handle: released } if released == &handle));
+            let release_index = if release == "replace" { 1 } else { 0 };
+            assert!(matches!(&batch.commands[release_index], NativeCommand::Release { handle: released } if released == &handle));
         }
     }
 
