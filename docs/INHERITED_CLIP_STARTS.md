@@ -40,6 +40,20 @@ slot's **own** previous contribution rather than the mixed pose, so offsets
 from other additive clips are not counted twice. Normal-blend replacements keep
 the rendered-pose capture above.
 
+Successful native replacement activates the incoming action before releasing its
+predecessor, within one synchronous command batch. Three moves the last active
+action into a released action's slot, so the replacement keeps its predecessor's
+position relative to the remaining actions. This preserves yaw/pitch/roll
+composition when separate additive clips share one bone, including paused and
+completed held predecessors. A successful batch samples no frame with both actions.
+Inheritance alone cannot preserve the combined orientation if that order changes.
+
+Invalid clip/options validation still occurs before replacement. Native
+activation failures retain the existing error cleanup: the failed incoming
+request and its predecessor are released; there is no rollback to the previous
+request. A release failure keeps the batch cursor for retry without activating
+the replacement again; until cleanup succeeds, the native resources remain owned.
+
 Inheritance uses the outgoing action's effective weight. A fading action
 contributes value × weight; the incoming start is that contribution expressed
 at the incoming action's weight (`outgoing weight / incoming mixerWeight`).
