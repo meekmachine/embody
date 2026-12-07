@@ -159,6 +159,70 @@ try {
 assert.equal(mixer.stats.actions.inUse, 0);
 assert.equal(mixer.stats.actions.total, 0, 'replacement and disposal release owned native actions');
 
+function replacementFixture() {
+  const root = new Group(), object = new Object3D();
+  object.name = 'Target'; root.add(object);
+  const nativeMixer = new AnimationMixer(root), notifications = [];
+  const playback = new ThreeNativePlaybackConnector(new wasm.NativePlaybackSession(), {
+    model: root, mixer: nativeMixer, inspection: new ThreeModelInspector().inspectModel(root),
+  });
+  playback.rebind(root.uuid, 'replacement-errors');
+  playback.subscribe(event => notifications.push(event));
+  return { playback, nativeMixer, notifications };
+}
+
+// Activation errors keep the existing failure contract: cleanup both incoming
+// and outgoing resources, report the failed request, and never orphan an action.
+{
+  const { playback, nativeMixer, notifications } = replacementFixture();
+  const predecessor = playback.playNativeClip(clip, { finalPose: 'hold' });
+  const allocate = nativeMixer.clipAction;
+  nativeMixer.clipAction = function (...args) {
+    const action = allocate.apply(this, args);
+    action.play = () => { throw new Error('simulated native activation failure'); };
+    return action;
+  };
+  try {
+    assert.throws(() => playback.playNativeClip(clip, { replace: predecessor }), /simulated native activation failure/);
+    assert.equal(playback.getAction(predecessor), undefined);
+    assert.equal(notifications.filter(event => event.handle === predecessor && event.type === 'cancelled').length, 1);
+    const failure = notifications.find(event => event.type === 'error');
+    assert.match(failure?.message ?? '', /simulated native activation failure/);
+    assert.equal(playback.getAction(failure.handle), undefined);
+    assert.equal(nativeMixer.stats.actions.total, 0);
+  } finally { nativeMixer.clipAction = allocate; playback.dispose(); }
+}
+
+// If release must be retried, the successful activation is before the cursor:
+// retrying cleanup must neither allocate nor start the incoming action again.
+{
+  const { playback, nativeMixer, notifications } = replacementFixture();
+  const predecessor = playback.playNativeClip(clip, { finalPose: 'hold' });
+  const outgoing = playback.getAction(predecessor), stop = outgoing.stop;
+  let failRelease = true, activations = 0;
+  outgoing.stop = function () {
+    if (failRelease) { failRelease = false; throw new Error('simulated native release failure'); }
+    return stop.call(this);
+  };
+  const allocate = nativeMixer.clipAction;
+  nativeMixer.clipAction = function (...args) {
+    const action = allocate.apply(this, args), play = action.play;
+    action.play = function () { activations++; return play.call(this); };
+    return action;
+  };
+  try {
+    assert.throws(() => playback.playNativeClip(clip, { replace: predecessor }), /simulated native release failure/);
+    assert.equal(activations, 1);
+    assert.equal(notifications.length, 0, 'cleanup failure defers terminal callbacks');
+    playback.setTimeScale(1); // The next owning operation retries pending cleanup.
+    assert.equal(activations, 1);
+    assert.equal(playback.getAction(predecessor), undefined);
+    assert.equal(notifications.filter(event => event.handle === predecessor && event.type === 'cancelled').length, 1);
+    assert.equal(nativeMixer.stats.actions.inUse, 1);
+  } finally { nativeMixer.clipAction = allocate; playback.dispose(); }
+  assert.equal(nativeMixer.stats.actions.total, 0);
+}
+
 // Post-mix physics shares the renderer clock and cannot prevent another
 // character's sample or native completion when its own input fails.
 {
