@@ -51,7 +51,7 @@ async function fixture(base = 0) {
     model, mesh, bone, host,
     play(tracks, name = 'underlying', options = {}) {
       const clip = new AnimationClip(name, 2, tracks);
-      host.loadAnimationClips([clip]);
+      host.registerAnimationClips([clip]);
       host.playAnimation(name, { loop: true, fadeInSec: 0, ...options });
       return name;
     },
@@ -149,6 +149,7 @@ for (const pause of ['none', 'action', 'mixer', 'finished-held']) {
     const rig = await fixture();
     try {
       rig.host.setAU(200, 0.4);
+      const accepted = rig.host.getAU(200);
       const name = rig.play([morphTrack(0)], 'underlying', { loop: pause !== 'finished-held', finalPose: 'hold' });
       renderHostFrame(rig.host, 0.1);
       if (pause === 'action') rig.host.pauseAnimation(name);
@@ -156,7 +157,7 @@ for (const pause of ['none', 'action', 'mixer', 'finished-held']) {
       if (pause === 'finished-held') renderHostFrame(rig.host, 2);
       assert.equal(rig.host.getLiveControlAvailability({ kind: 'au', id: 200 }).available, false);
       assert.throws(() => rig.host.setAU(200, 0), /driven by animation/);
-      assert.equal(rig.host.getAU(200), 0.4, 'rejection retains the accepted live value');
+      assert.equal(rig.host.getAU(200), accepted, 'rejection retains the accepted live value');
       rig.host.stopAnimation(name);
       assert.equal(rig.host.getLiveControlAvailability({ kind: 'au', id: 200 }).available, true);
       rig.host.setAU(200, 0);
@@ -213,9 +214,10 @@ test('clear rejects before live state mutation and rebind retains accepted contr
   try {
     rig.host.setAU(200, 0.4);
     rig.host.setAU(210, 1);
+    const accepted = rig.host.getAU(200);
     rig.play([morphTrack(0), rotationTrack()]);
     assert.throws(() => rig.host.clear(), /driven by animation/);
-    assert.equal(rig.host.getAU(200), 0.4);
+    assert.equal(rig.host.getAU(200), accepted);
     assert.equal(rig.host.getAU(210), 1);
     rig.host.stopAllAnimations();
     rig.host.clear();
