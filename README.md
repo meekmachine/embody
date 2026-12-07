@@ -29,7 +29,8 @@ These readers do not consolidate eye mappings, assign FACS/body namespaces,
 convert curve snippets into explicit channels, or change native playback. Those
 migrations require profile-specific equivalence and compiler parity work under
 [Polymer epic #325](https://github.com/meekmachine/Polymer/issues/325). Semantic
-readback and slider ownership remain separate integration work.
+readback and slider ownership use the native APIs below; Polymer and host UI
+integration remains a separate adoption step.
 
 ## Architecture
 
@@ -343,7 +344,21 @@ HTML overlays align with the canvas rectangle inside its container, update on
 resize/rebind, and restore borrowed parent positioning when the final view is
 disposed. These coordinates assume axis-aligned CSS boxes without transforms.
 
-AU morph anchors follow morph and skeletal animation on each annotation update.
+AU and standalone morph anchors follow morph and skeletal animation on each
+annotation update. Generated bone and morph leaders refresh with the posed
+anchor and camera, extending horizontally away from the character's center
+after perspective projection, including panned views. Transient AU, bone and
+morph previews use their own visibility channel: they show with ordinary markers
+turned off, hide saved regions while active and leave the saved visibility,
+selection, solo and expansion preferences intact. Their sphere, leader, label
+and arrow render above native meshes/hair; HTML previews bypass model occlusion.
+Use `showRuntimeMorphAnnotation(meshName, morphName, options)` for one concrete
+morph or `showRuntimeBoneAnnotation(boneName, options)` for one bone, without an
+AU binding. Bone callouts attach to the posed bone by default; explicit
+`projectToSurface: true` retains surface projection. New requests replace previous transient targets by default;
+`clearRuntimeAnnotations()` removes the preview and resumes the ordinary marker
+display. See the [callout configuration contract](ANNOTATION_CONFIGURATION.md#independent-transient-callouts)
+for retaining multiple targets, centered anchors and viewport limits.
 Rust selects and caches affected vertices and their influence weights during
 marker preparation, using mesh-space geometry so rotating a character cannot
 change the selected semantic band. The adapter evaluates those vertices in the
@@ -919,6 +934,22 @@ Native playback owns interpolation, pause, resume, cancellation and blending.
 Reset an authored control by setting its mapped AU values to zero. Hosts select
 which mapped AU IDs to reset; unrelated face state and saved mix strengths remain
 under their existing owners.
+
+### Live control ownership and saved poses
+
+Live setters reject conflicting caller animation targets before changing canonical
+state. Paused, held and fading native actions remain owners until release.
+`getLiveControlAvailability` and `subscribeLiveControlAvailability` expose exact
+action IDs and concrete targets without frame polling. Queries cover AU,
+continuum, viseme, morph and named bone/property controls.
+`stopAnimationKeepPose` explicitly transfers supported isolated AU contributions;
+unsupported cases return `{accepted:false, reason}` unchanged.
+
+`buildPoseClip` / `playPose` compile sparse `CharacterPoseInput` data through Rust,
+including mapped AU outputs and raw bone quaternion/position/scale. Normal saved
+pose previews replace overlapping live outputs and reveal their previous live
+baseline on release. See [control ownership and pose contracts](docs/body-controls.md#live-control-availability-and-saved-poses)
+for query shapes, exact-transfer limits and caller selection responsibilities.
 
 ### Reading current AU state
 

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { AdditiveAnimationBlendMode, AnimationClip, BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, NumberKeyframeTrack } from 'three';
+import { AdditiveAnimationBlendMode, AnimationClip, Bone, BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, NumberKeyframeTrack } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createRustEmbodyHost, renderScenePlayback } from '../../dist/three.js';
-import { createPlaybackTimer } from '../test/helpers/render-playback.mjs';
+import { createPlaybackTimer, renderHostFrame } from '../test/helpers/render-playback.mjs';
 
 const model = new Group();
 // Load an actual single-key glTF cubic track, including its tangent storage.
@@ -127,12 +127,29 @@ try {
   character.stopAllAnimations();
 
   character.playAnimation('base', { loopMode: 'repeat' });
-  character.setAU(200, 0.8); step(0.001); near(value(), 0.5);
+  step(0); near(value(), 0.2);
+  const lockedAU = character.getAU(200);
+  for (const write of [() => character.setAU(200, 0.8), () => character.transitionAU(200, 0.4, 1000)]) {
+    assert.throws(write, error => error.code === 'LIVE_CONTROL_LOCKED'
+      && error.availability.blockers.some(blocker => blocker.name === 'base'));
+  }
+  assert.equal(character.getAU(200), lockedAU, 'rejected writes retain canonical AU state');
+  step(0); near(value(), 0.2);
+  character.stopAnimation('base');
+  assert.equal(character.getLiveControlAvailability({ kind: 'au', id: 200 }).available, true);
+  // Admit the live transition before the caller clip acquires its target.
+  // Existing native transitions may continue blending beneath later playback.
+  character.setAU(200, 0.8); step(0.001); near(value(), 0.8);
   character.transitionAU(200, 0.4, 1000);
+  character.playAnimation('base', { loopMode: 'repeat' });
   step(0); near(value(), 0.5);
   step(0.5); near(value(), 0.4);
   step(0.5); near(value(), 0.3);
+  // Release ownership before issuing another live command, then prove that
+  // its native fade still blends with the re-admitted constant clip.
+  character.stopAnimation('base');
   const mixedRelease = character.transitionAU(200, 0, 1000);
+  character.playAnimation('base', { loopMode: 'repeat' });
   step(0); near(value(), 0.3);
   step(0.5); near(value(), (0.2 + 0.4 * 0.5) / 1.5);
   mixedRelease.pause(); step(1); near(value(), (0.2 + 0.4 * 0.5) / 1.5);
@@ -170,4 +187,39 @@ try {
   timer.dispose();
   geometry.dispose();
   face.material.dispose();
+}
+
+// A same-name inherited replacement must preserve the fully mixed orientation,
+// not just its own quaternion. Yaw/pitch/roll multiplication is order-dependent.
+for (const order of [[901, 902, 903], [903, 902, 901]]) {
+  for (const state of ['moving', 'paused', 'held']) {
+    const rig = new Group();
+    const head = new Bone(); head.name = 'SavedHead'; rig.add(head);
+    const channels = { 901: 'ry', 902: 'rx', 903: 'rz' };
+    const trackingProfile = {
+      auToBones: Object.fromEntries(Object.entries(channels).map(([id, channel]) => [id, [{ node: 'SavedHead', channel, scale: 1, maxDegrees: 45 }]])),
+      compositeRotations: [{ node: 'SavedHead', yaw: { aus: [901], axis: 'ry' }, pitch: { aus: [902], axis: 'rx' }, roll: { aus: [903], axis: 'rz' } }],
+    };
+    const host = await createRustEmbodyHost(rig, { profileMode: 'profile', profile: trackingProfile });
+    const goal = (id, destination) => ({ name: `tracking/${id}`, curves: {
+      [id]: [{ time: 0, intensity: 0, inherit: true }, { time: 1, intensity: destination }],
+    } });
+    const options = { blendMode: 'additive', loopMode: 'once', finalPose: 'hold', easing: 'linear' };
+    try {
+      const handles = order.map(id => host.playSnippet(goal(id, 0.8), options));
+      renderHostFrame(host, state === 'held' ? 1 : 0.4);
+      if (state === 'paused') handles.forEach(handle => handle.pause());
+      for (const id of order) {
+        const before = head.quaternion.clone();
+        const prior = handles[order.indexOf(id)];
+        const events = []; prior.subscribe(event => events.push(event));
+        const replacement = host.playSnippet(goal(id, 0.25), options);
+        renderHostFrame(host, 0);
+        assert(head.quaternion.angleTo(before) < 1e-4,
+          `${state} replacement of ${id} preserves combined rotation in order ${order}`);
+        assert.notEqual(replacement.actionId, prior.actionId, 'replacement still owns a fresh native request');
+        assert.equal(events.length, state === 'held' ? 0 : 1, 'replacement settles an unfinished predecessor exactly once');
+      }
+    } finally { host.dispose(); }
+  }
 }
