@@ -47,12 +47,22 @@ position relative to the remaining actions. This preserves yaw/pitch/roll
 composition when separate additive clips share one bone, including paused and
 completed held predecessors. A successful batch samples no frame with both actions.
 Inheritance alone cannot preserve the combined orientation if that order changes.
+This preserves successful replacements, not a global order across independent
+removals or actions managed by other native mixer users.
 
 Invalid clip/options validation still occurs before replacement. Native
 activation failures retain the existing error cleanup: the failed incoming
 request and its predecessor are released; there is no rollback to the previous
 request. A release failure keeps the batch cursor for retry without activating
 the replacement again; until cleanup succeeds, the native resources remain owned.
+If the outgoing native stop fails after the incoming action starts, both actions
+can remain active until that cleanup is retried.
+Owner release hooks run only after the successful batch leaves the retry queue,
+including a rebind's native binding change, and before that batch's terminal
+notifications. Reentrant commands therefore cannot repeat cleanup or terminal
+events. Disposal rejects new native work and remains idempotent when a release
+hook calls it again. An operation waiting for cleanup rechecks disposal before
+using the Wasm session.
 
 Inheritance uses the outgoing action's effective weight. A fading action
 contributes value × weight; the incoming start is that contribution expressed
