@@ -940,6 +940,11 @@ pose previews replace overlapping live outputs and reveal their previous live
 baseline on release. See [control ownership and pose contracts](docs/body-controls.md#live-control-availability-and-saved-poses)
 for query shapes, exact-transfer limits and caller selection responsibilities.
 
+A playback handle's `retireDefinition()` separately removes its captured source
+and compiled catalog entry when still current. It cannot delete a newer same-name
+source, stop an admitted fade, or revive a retired prepared handle. Retain plain
+snippet data in the owning host when explicit replay should compile a fresh source.
+
 ### Reading current AU state
 
 Rust records each admitted AU-curve clip's authored keys, resolved inherited

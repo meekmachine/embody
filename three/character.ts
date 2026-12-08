@@ -86,6 +86,8 @@ export interface CharacterPlaybackHandle {
   play(): CharacterPlaybackHandle;
   stop(): CharacterPlaybackHandle;
   cancel(): CharacterPlaybackHandle;
+  /** Retire this captured definition without stopping admitted native actions. */
+  retireDefinition(): void;
   pause(): CharacterPlaybackHandle;
   resume(): CharacterPlaybackHandle;
   setWeight(value: number): CharacterPlaybackHandle;
@@ -186,6 +188,7 @@ export class Embody {
   private readonly profileMode: 'preset' | 'profile';
   private readonly preset: string;
   private readonly sources = new Map<string, Source>();
+  private readonly retiredSources = new WeakSet<Source>();
   private readonly vrmAnimations = new Map<string, { model: Object3D; clip: AnimationClip }>();
   private readonly playbacks = new Map<string, Playback>();
   private readonly current = new Map<string, Playback>();
@@ -691,8 +694,21 @@ export class Embody {
       listeners.add(callback);
       return () => { listeners.delete(callback); };
     };
+    result.retireDefinition = () => {
+      // Every handle sharing this exact definition loses replay authority, even
+      // when a newer same-name source has already replaced it. No tombstone map
+      // retains abandoned source data, and active native instances keep ownership.
+      if (this.disposed || generation !== this.bindingGeneration) return;
+      this.retiredSources.add(source);
+      if (this.sources.get(source.name) !== source) return;
+      this.core.cleanup_snippet(source.name);
+      this.sources.delete(source.name);
+      if (source.kind === 'native' && this.vrmAnimations.get(source.name)?.clip === source.clip)
+        this.vrmAnimations.delete(source.name);
+    };
     const start = (): CharacterPlaybackHandle => {
       if (generation !== this.bindingGeneration) throw new Error('Playback handle belongs to an obsolete model binding.');
+      if (this.retiredSources.has(source)) throw new Error('Playback definition has been retired; build a new request before playing it.');
       this.validateEasing(options);
       const connector = this.requireConnector();
       const inheritedStarts = new Map<string, number[]>();
@@ -846,6 +862,7 @@ export class Embody {
     if ('loopMode' in patch && !('repeatCount' in patch)) delete options.repeatCount;
     if ('weight' in patch || 'intensity' in patch || 'intensityScale' in patch) options.intensityScale = intensity(patch);
     if (['weight', 'intensity', 'intensityScale', 'blendMode', 'easing', 'balance', 'balanceMap', 'mixWeights'].some((key) => key in patch)) {
+      if (this.retiredSources.has(playback.source)) throw new Error('Playback definition has been retired; build a new request before editing its samples.');
       const clip = this.materialize(playback.source, options, playback.inheritedStarts);
       const [concrete] = serializeAnimationClips(this.requireModel(), [clip], this.inspection!);
       connector.replaceClip(playback.id, clip);

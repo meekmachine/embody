@@ -125,6 +125,19 @@ concrete targets. AU queries include both directions of a configured continuum.
 lifecycle changes; unsubscribe is idempotent. Hosts subscribe rather than poll
 frames. Old model handles cannot admit playback after rebinding.
 
+`CharacterPlaybackHandle.retireDefinition(): void` retires the exact captured
+source independently of its native playback. It is idempotent, including after
+replacement, rebinding or disposal. Only a matching source identity in the same
+binding can remove the current source/compiled catalog entry. Newer same-name
+definitions and admitted actions/fades remain intact. Prepared and replay handles
+sharing a retired source cannot start it again; sample-restyle edits also reject
+rather than reinserting compiled data. Native pause/resume/seek/speed operations
+remain available on admitted actions. A host retaining plain authored
+snippet data can build a fresh definition for an explicit replay. Generated
+producer cleanup should stop its instance and then retire its definition; stopping
+alone deliberately preserves the reusable definition. This does not delete saved
+application records or choose the host's library-retention policy.
+
 `buildPoseClip(name, pose, options)` prepares a native handle without applying
 live values; `playPose` prepares and plays it. `CharacterPoseInput` accepts sparse
 `aus`, `auBalances`, `auMixWeights`, `morphs`, and `bones`. Raw bones retain local

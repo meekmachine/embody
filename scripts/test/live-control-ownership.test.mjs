@@ -555,3 +555,81 @@ test('render suspension retains an ordinary stop fade until the native render cl
     assert.equal(rig.host.getLiveControlAvailability({ kind: 'au', id: 200 }).available, true, 'native clock completes the resumed fade');
   } finally { rig.dispose(); }
 });
+
+
+test('retiring a stopped generated definition releases its catalog without cutting off the native fade', async () => {
+  const rig = await fixture();
+  const definition = { name: 'generated-speech', channels: [{
+    target: { type: 'viseme', id: 0 },
+    keyframes: [{ time: 0, intensity: 0.8 }, { time: 2, intensity: 0.8 }],
+  }] };
+  try {
+    const speech = rig.host.playTypedSnippet(definition, { loop: true, fadeOutSec: 0.12, autoVisemeJaw: false });
+    renderHostFrame(rig.host, 0.25);
+    const id = speech.actionId;
+    speech.stop();
+    assert.equal(speech.retireDefinition(), undefined);
+    assert.equal(speech.retireDefinition(), undefined, 'definition retirement is idempotent');
+    assert.ok(rig.host.getAnimationClips().every(clip => clip.name !== definition.name), 'compiled definition is removed');
+    assert.throws(() => rig.host.playAnimation(definition.name), /Unknown animation clip/, 'source definition is removed');
+    assert.throws(() => speech.play(), /definition has been retired/, 'retired handle cannot revive it');
+    assert.throws(() => speech.setIntensity(0.4), /definition has been retired/, 'restyling cannot reinsert retired compiled data');
+    assert.ok(rig.host.getAnimationClips().every(clip => clip.name !== definition.name));
+    assert.equal(rig.host.getAnimationState(definition.name).actionId, id, 'retirement leaves admitted fade owned');
+    assert.equal(rig.host.getLiveControlAvailability({ kind: 'au', id: 200 }).available, false);
+    renderHostFrame(rig.host, 0.13);
+    assert.equal(rig.host.getLiveControlAvailability({ kind: 'au', id: 200 }).available, true, 'native fade releases normally');
+    const replay = rig.host.playTypedSnippet(definition, { autoVisemeJaw: false });
+    renderHostFrame(rig.host, 0);
+    near(rig.mesh.morphTargetInfluences[0], 0.8, 'plain authored data can admit a fresh definition');
+    assert.notEqual(replay.actionId, id);
+  } finally { rig.dispose(); }
+});
+
+test('retired prepared definitions cannot replay through any handle sharing their identity', async () => {
+  const rig = await fixture();
+  try {
+    const prepared = rig.host.buildPoseClip('prepared-definition', { aus: { 200: 0.4 } });
+    const admitted = rig.host.playAnimation('prepared-definition', { loop: true });
+    renderHostFrame(rig.host, 0);
+    const id = admitted.actionId;
+    prepared.retireDefinition();
+    assert.throws(() => prepared.play(), /definition has been retired/);
+    assert.throws(() => admitted.play(), /definition has been retired/);
+    assert.equal(rig.host.getAnimationState('prepared-definition').actionId, id, 'existing native action is not stopped');
+    renderHostFrame(rig.host, 0.1);
+    near(rig.mesh.morphTargetInfluences[0], 0.4, 'admitted action can continue after retirement');
+    admitted.stop();
+    assert.equal(rig.host.getLiveControlAvailability().available, true);
+  } finally { rig.dispose(); }
+});
+
+test('stale definition retirement cannot remove a newer same-name source or a new binding', async () => {
+  const rig = await fixture();
+  try {
+    const old = rig.host.buildPoseClip('same-source-name', { aus: { 200: 0.2 } });
+    const replacement = rig.host.buildPoseClip('same-source-name', { aus: { 200: 0.8 } });
+    old.retireDefinition(); old.retireDefinition();
+    assert.throws(() => old.play(), /definition has been retired/);
+    replacement.play();
+    renderHostFrame(rig.host, 0);
+    near(rig.mesh.morphTargetInfluences[0], 0.8, 'newer same-name source remains playable');
+    assert.ok(rig.host.getAnimationClips().some(clip => clip.name === 'same-source-name'));
+    const id = replacement.actionId;
+    old.retireDefinition();
+    assert.equal(rig.host.getAnimationState('same-source-name').actionId, id, 'stale cleanup leaves new playback intact');
+    rig.host.bindModel();
+    const reusedSource = rig.host.playAnimation('same-source-name');
+    replacement.retireDefinition();
+    reusedSource.play();
+    renderHostFrame(rig.host, 0);
+    near(rig.mesh.morphTargetInfluences[0], 0.8, 'obsolete cleanup cannot retire the source identity reused by the current binding');
+    const rebound = rig.host.buildPoseClip('same-source-name', { aus: { 200: 0.6 } });
+    replacement.retireDefinition();
+    rebound.play();
+    renderHostFrame(rig.host, 0);
+    near(rig.mesh.morphTargetInfluences[0], 0.6, 'obsolete binding cleanup leaves current definition intact');
+    rig.host.dispose();
+    assert.doesNotThrow(() => rebound.retireDefinition(), 'late retirement after disposal is safe');
+  } finally { rig.dispose(); }
+});
