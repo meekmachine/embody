@@ -108,6 +108,14 @@ and transition setters reject intersecting targets with `LiveControlLockedError`
 (`code: 'LIVE_CONTROL_LOCKED'`, `availability`). Unrelated targets remain editable.
 Internal live transitions and hair actions do not create these caller locks.
 
+A stop with a positive fade duration releases an explicitly paused action
+immediately. A paused fade has no future resume owner after removal; it cannot
+retain a frozen pose or its control locks. This shared native fade-out policy also
+applies to paused outgoing crossfade actions. Running actions and naturally
+completed clamped holds retain their configured native fades. Render suspension
+alone retains a pending fade until rendering resumes. Pausing an already running
+fade still freezes it until an explicit resume or stop.
+
 `getLiveControlAvailability(query?)` returns `{bindingGeneration, revision,
 available, blockers}`. Each blocker contains `{name, actionId, targets,
 keepPoseSupported}` from its actual native clip. Queries select an AU, continuum,

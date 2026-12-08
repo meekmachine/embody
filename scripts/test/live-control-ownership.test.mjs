@@ -492,3 +492,66 @@ test('additive AU transfer preserves both mapped bone and morph outputs', async 
     assert.equal(rig.host.getLiveControlAvailability().available, true);
   } finally { rig.dispose(); }
 });
+
+
+for (const operation of ['stop', 'crossfade', 'stopAll', 'dispose']) {
+  test(`${operation} releases an explicitly paused caller with configured fade-out`, async () => {
+    const rig = await fixture();
+    const snapshots = [];
+    const unsubscribe = rig.host.subscribeLiveControlAvailability(value => snapshots.push(value));
+    try {
+      rig.host.setAU(200, 0.2);
+      rig.host.setAU(201, 0.3);
+      rig.host.registerAnimationClips([new AnimationClip('speech', 2, [morphTrack(0)])]);
+      const speech = rig.host.playAnimation('speech', { loop: true, fadeOutSec: 0.12 });
+      const id = speech.actionId;
+      const events = [];
+      speech.subscribe(event => events.push(event));
+      renderHostFrame(rig.host, 0.25);
+      speech.pause();
+      assert.equal(rig.host.getLiveControlAvailability({ kind: 'au', id: 200 }).available, false);
+      assert.throws(() => rig.host.setAU(200, 0.9), /driven by animation/);
+      if (operation === 'stop') speech.stop();
+      if (operation === 'crossfade') {
+        rig.host.registerAnimationClips([new AnimationClip('next', 2, [morphTrack(1)])]);
+        rig.host.crossfadeTo('next', 0.12, { loop: true });
+      }
+      if (operation === 'stopAll') rig.host.stopAllAnimations();
+      if (operation === 'dispose') rig.host.dispose();
+      assert.equal(events.filter(event => event.actionId === id && event.type === 'cancelled').length, 1,
+        'one native terminal fact arrives without a frame or resume');
+      assert.ok(snapshots.at(-1).blockers.every(blocker => blocker.actionId !== id), 'native lock releases with the paused request');
+      if (operation !== 'dispose') {
+        assert.equal(rig.host.getLiveControlAvailability({ kind: 'au', id: 200 }).available, true);
+        renderHostFrame(rig.host, 0);
+        near(rig.mesh.morphTargetInfluences[0], 0.2, 'previous live baseline is exposed');
+        rig.host.setAU(200, 0.6);
+        renderHostFrame(rig.host, 0);
+        near(rig.mesh.morphTargetInfluences[0], 0.6, 'released target is immediately editable');
+        near(rig.host.getAU(201), 0.3, 'unrelated canonical control is retained');
+        if (operation !== 'crossfade') near(rig.mesh.morphTargetInfluences[1], 0.3, 'unrelated native live output is retained');
+      } else {
+        assert.equal(snapshots.at(-1).available, true);
+      }
+    } finally { unsubscribe(); rig.dispose(); }
+  });
+}
+
+test('render suspension retains an ordinary stop fade until the native render clock resumes', async () => {
+  const rig = await fixture();
+  try {
+    rig.host.registerAnimationClips([new AnimationClip('suspended-speech', 2, [morphTrack(0)])]);
+    const speech = rig.host.playAnimation('suspended-speech', { loop: true, fadeOutSec: 0.12 });
+    renderHostFrame(rig.host, 0.25);
+    rig.host.stop();
+    speech.stop();
+    renderHostFrame(rig.host, 1);
+    assert.equal(rig.host.getLiveControlAvailability({ kind: 'au', id: 200 }).available, false,
+      'render suspension alone does not bypass the configured fade');
+    rig.host.start();
+    renderHostFrame(rig.host, 0.06);
+    assert.equal(rig.host.getLiveControlAvailability({ kind: 'au', id: 200 }).available, false, 'fade is still in flight');
+    renderHostFrame(rig.host, 0.07);
+    assert.equal(rig.host.getLiveControlAvailability({ kind: 'au', id: 200 }).available, true, 'native clock completes the resumed fade');
+  } finally { rig.dispose(); }
+});

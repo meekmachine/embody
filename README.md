@@ -925,6 +925,9 @@ under their existing owners.
 
 Live setters reject conflicting caller animation targets before changing canonical
 state. Paused, held and fading native actions remain owners until release.
+Stopping an explicitly paused action releases immediately even with a configured
+fade-out, so removal cannot strand a frozen fade. Running/clamped actions retain
+native fades; render suspension alone preserves them until rendering resumes.
 `getLiveControlAvailability` and `subscribeLiveControlAvailability` expose exact
 action IDs and concrete targets without frame polling. Queries cover AU,
 continuum, viseme, morph and named bone/property controls.
