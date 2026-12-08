@@ -122,7 +122,7 @@ test('all authored AU mappings drive saved morph-only mappings through the packa
 
 for (const blendMode of ['replace', 'additive']) {
   for (const paused of [false, true]) {
-    test(`preview release restores a ${paused ? 'paused' : 'playing'} constant ${blendMode} clip`, async (t) => {
+    test(`preview edits respect a ${paused ? 'paused' : 'playing'} constant ${blendMode} clip's ownership`, async (t) => {
       const { profile, root, meshes } = morphOnlyCharacter();
       const captured = new Set();
       const clipAction = AnimationMixer.prototype.clipAction;
@@ -157,17 +157,21 @@ for (const blendMode of ['replace', 'additive']) {
         }));
         const before = actionState();
         host.setMorph(other, 0.7, [mesh.name]);
-        host.setMorph(target, 1, [mesh.name]);
+        assert.throws(() => host.setMorph(target, 1, [mesh.name]), error => error.code === 'LIVE_CONTROL_LOCKED');
+        assert.throws(() => host.releaseMorph(target, [mesh.name]), error => error.code === 'LIVE_CONTROL_LOCKED');
         renderHostFrame(host, 0);
-        close(mesh.morphTargetInfluences[index], blendMode === 'additive' ? 1.6 : 0.8,
-          'live preview participates in native mixer blending');
-        host.releaseMorph(target, [mesh.name]);
-        renderHostFrame(host, 0);
-        close(mesh.morphTargetInfluences[index], expected, 'release restores the clip sample on the render frame');
-        assert.deepEqual(actionState(), before, 'release preserves playback state and clock');
+        close(mesh.morphTargetInfluences[index], expected, 'rejected preview preserves the clip sample');
+        assert.deepEqual(actionState(), before, 'rejected preview preserves playback state and clock');
         close(mesh.morphTargetInfluences[mesh.morphTargetDictionary[other]], 0.7, 'unrelated override survives mixer resampling');
         renderHostFrame(host, 0.1);
-        close(mesh.morphTargetInfluences[index], expected, 'clip remains restored on following tick');
+        close(mesh.morphTargetInfluences[index], expected, 'clip retains ownership on the following tick');
+        handles.forEach(handle => handle.stop());
+        host.setMorph(target, 1, [mesh.name]);
+        renderHostFrame(host, 0);
+        close(mesh.morphTargetInfluences[index], 1, 'native release allows the explicit preview');
+        host.releaseMorph(target, [mesh.name]);
+        renderHostFrame(host, 0);
+        close(mesh.morphTargetInfluences[index], 0, 'ending the preview restores the captured reference');
       } finally {
         host.dispose();
         for (const mesh of meshes) { mesh.geometry.dispose(); mesh.material.dispose(); }
