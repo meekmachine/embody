@@ -129,6 +129,20 @@ export interface MappingEditorSection {
   facePart?: string;
 }
 
+export interface MeshSurfaceSettings {
+  roughness?: number;
+  metalness?: number;
+  normalMapStrength?: number;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+}
+
+export interface MeshSurfaceSlot {
+  slot: number;
+  name: string;
+  settings: MeshSurfaceSettings;
+}
+
 export interface MeshMaterialSettings {
   renderOrder?: number;
   transparent?: boolean;
@@ -136,10 +150,12 @@ export interface MeshMaterialSettings {
   depthWrite?: boolean;
   depthTest?: boolean;
   blending?: BlendingMode;
+  /** Surface overrides by zero-based material slot on an exact, unique mesh name. */
+  surfaces?: Record<number, MeshSurfaceSettings>;
 }
 
 /** Current values read from a native mesh and its first material. */
-export type ThreeResolvedMaterialConfig = Required<MeshMaterialSettings>;
+export type ThreeResolvedMaterialConfig = Required<Omit<MeshMaterialSettings, 'surfaces'>>;
 
 export interface MeshInfo {
   name?: string;

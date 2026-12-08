@@ -24,7 +24,7 @@ import type { ThreeNativePlaybackControl, ThreeNativePlaybackEvent, ThreeNativeP
 import type {
   AnimationClipInfo, HairAppearanceState, HairColorAppearance,
   HairPhysicsRuntimeConfig, HairPhysicsRuntimeConfigUpdate, MeshCategory,
-  MeshInfo, Profile, ProfileInput, ThreeResolvedMaterialConfig,
+  MeshInfo, MeshSurfaceSettings, MeshSurfaceSlot, Profile, ProfileInput, ThreeResolvedMaterialConfig,
 } from './authoringTypes';
 
 type JsonObject = Record<string, any>;
@@ -258,7 +258,11 @@ export class Embody {
     catch (error) { core.free(); throw error; }
     this.core.free();
     this.core = core;
-    if (replacingModel) { this.sources.clear(); this.vrmAnimations.clear(); }
+    if (replacingModel) {
+      this.applier.clearMeshSurfaceOverrides();
+      this.sources.clear();
+      this.vrmAnimations.clear();
+    }
     this.boundModel = model;
     this.inspection = inspection;
     this.referenceBindings = referenceBindings;
@@ -1132,7 +1136,22 @@ export class Embody {
     this.applier.applyMeshHighlightFrame(parse(this.core.evaluate_mesh_highlight_frame()));
   }
   getMeshMaterialConfig(name: string): ThreeResolvedMaterialConfig | null { return this.applier.getMeshMaterialConfig(this.requireModel(), name); }
-  setMeshMaterialConfig(name: string, value: Parameters<ThreeFrameApplier['setMeshMaterialConfig']>[2]): void { this.applier.setMeshMaterialConfig(this.requireModel(), name, value); const entry = this.meshProfile(name); entry.material = { ...entry.material, ...value }; }
+  getMeshMaterialSurfaces(name: string): MeshSurfaceSlot[] { return this.applier.getMeshMaterialSurfaces(this.requireModel(), name); }
+  setMeshMaterialConfig(name: string, value: Parameters<ThreeFrameApplier['setMeshMaterialConfig']>[2]): void {
+    this.applier.setMeshMaterialConfig(this.requireModel(), name, value);
+    const entry = this.meshProfile(name);
+    const { surfaces, ...legacy } = value;
+    const material = { ...entry.material, ...legacy };
+    if (surfaces) {
+      const next: Record<number, MeshSurfaceSettings> = { ...material.surfaces };
+      for (const [slot, patch] of Object.entries(surfaces)) {
+        const index = Number(slot);
+        next[index] = { ...next[index], ...patch };
+      }
+      material.surfaces = next;
+    }
+    entry.material = material;
+  }
 
   registerHairObjects(objects: Object3D[]): { name: string; isMesh: boolean; isEyebrow: boolean }[] {
     this.hairObjects.clear();
@@ -1265,7 +1284,7 @@ export class Embody {
   dispose(): void {
     if (this.disposed) return;
     this.connector?.dispose();
-    this.applier.clearMeshHighlights();
+    this.applier.clearMeshSurfaceOverrides();
     this.core.free();
     this.playbacks.clear();
     this.current.clear();

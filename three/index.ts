@@ -25,7 +25,8 @@ export { renderScenePlayback, createScenePlaybackFrame } from './playbackRenderi
 import { bindModelReferencePose } from './reference-pose';
 import { concreteTrackName, withComponentTracks } from './clipBindings';
 import type { ThreeModelReferencePose, ThreeReferencePoseNode } from './reference-pose';
-import type { BlendingMode, MeshMaterialSettings, ThreeResolvedMaterialConfig } from './authoringTypes';
+import type { BlendingMode, MeshMaterialSettings, MeshSurfaceSlot, ThreeResolvedMaterialConfig } from './authoringTypes';
+import { MeshSurfaceOverrides } from './meshSurfaceOverrides';
 
 export { captureModelReferencePose, bindModelReferencePose, extendModelReferencePose } from './reference-pose';
 export type { ThreeModelReferencePose, ThreeReferencePoseNode } from './reference-pose';
@@ -554,6 +555,7 @@ export class ThreeFrameApplier {
   private bones = new Map<number, Object3D>();
   private objects = new Map<number, Object3D>();
   private highlighted = new Map<Mesh, { original: Material | Material[]; overlay: Mesh }>();
+  private surfaces = new MeshSurfaceOverrides();
 
   setBindings(inspection: ThreeModelInspection) {
     this.clearMeshHighlights();
@@ -601,15 +603,24 @@ export class ThreeFrameApplier {
   }
 
   applyMeshMaterialConfigs(root: Object3D, configs: Record<string, { visible?: boolean; material?: MaterialConfig }>) {
-    root.traverse((object: any) => {
-      if (!object.isMesh || !object.name) return;
-      const config = configs[object.name];
+    const byName = new Map<string, Mesh[]>();
+    root.traverse(object => {
+      const mesh = object as Mesh;
+      if (!mesh.isMesh || !mesh.name) return;
+      const namesakes = byName.get(mesh.name);
+      if (namesakes) namesakes.push(mesh);
+      else byName.set(mesh.name, [mesh]);
+      const config = configs[mesh.name];
       if (!config) return;
       // Profile replay runs when a model binds and when its profile changes.
       // A visibility-only entry is just as authored as a material override.
-      if (typeof config.visible === 'boolean') object.visible = config.visible;
-      if (config.material) this.applyHighlightedMeshMaterial(object, config.material);
+      if (typeof config.visible === 'boolean') mesh.visible = config.visible;
+      if (config.material) this.applyHighlightedMeshMaterial(mesh, config.material);
     });
+    for (const [name, meshes] of byName) {
+      const surfaces = meshes.length === 1 ? configs[name]?.material?.surfaces : undefined;
+      for (const mesh of meshes) this.applySurfaces(mesh, surfaces ?? {}, true);
+    }
   }
 
   getMeshMaterialConfig(root: Object3D, name: string): ThreeResolvedMaterialConfig | null {
@@ -624,7 +635,35 @@ export class ThreeFrameApplier {
   }
 
   setMeshMaterialConfig(root: Object3D, name: string, config: MaterialConfig) {
-    this.visitMesh(root, name, (mesh) => this.applyHighlightedMeshMaterial(mesh, config));
+    const meshes: Mesh[] = [];
+    this.visitMesh(root, name, (mesh) => {
+      meshes.push(mesh);
+      this.applyHighlightedMeshMaterial(mesh, config);
+    });
+    if (meshes.length === 1 && config.surfaces) this.applySurfaces(meshes[0], config.surfaces, false);
+  }
+
+  getMeshMaterialSurfaces(root: Object3D, name: string): MeshSurfaceSlot[] {
+    const meshes: Mesh[] = [];
+    this.visitMesh(root, name, mesh => meshes.push(mesh));
+    if (meshes.length !== 1) return [];
+    const [mesh] = meshes;
+    return this.surfaces.read(mesh, this.highlighted.get(mesh)?.original ?? mesh.material);
+  }
+
+  clearMeshSurfaceOverrides(): void {
+    this.clearMeshHighlights();
+    this.surfaces.clear();
+  }
+
+  private applySurfaces(mesh: Mesh, surfaces: NonNullable<MaterialConfig['surfaces']>, replace: boolean): void {
+    const highlight = this.highlighted.get(mesh);
+    if (highlight) {
+      highlight.original = this.surfaces.apply(mesh, highlight.original, surfaces, replace);
+      this.surfaces.syncHighlight(mesh.material, highlight.original);
+    } else {
+      mesh.material = this.surfaces.apply(mesh, mesh.material, surfaces, replace);
+    }
   }
 
   private applyHighlightedMeshMaterial(mesh: Mesh, config: MaterialConfig): void {

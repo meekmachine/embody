@@ -332,6 +332,21 @@ pub struct MappingSectionData {
 
 #[derive(Deserialize, Serialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
+pub struct MeshSurfaceData {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roughness: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metalness: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub normal_map_strength: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clearcoat: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clearcoat_roughness: Option<f64>,
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct MeshMaterialData {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub render_order: Option<i32>,
@@ -345,6 +360,8 @@ pub struct MeshMaterialData {
     pub depth_test: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blending: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surfaces: Option<BTreeMap<u32, MeshSurfaceData>>,
     #[serde(flatten)]
     pub extensions: Map<String, Value>,
 }
