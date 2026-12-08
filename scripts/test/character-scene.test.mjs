@@ -275,11 +275,44 @@ test('character shadow settings survive a renderer backend replacement', async (
   const host = container();
   const runtime = createDefaultCharacterSceneRuntime(host, { renderer: 'webgl' });
   await runtime.ready;
-  runtime.setSceneSettings({ shadows: false, lighting: { exposure: 1.4 } });
+  runtime.setSceneSettings({ shadows: false, lighting: { exposure: 1.4, shadowSoftness: 8, shadowCoverage: 6 } });
+  const { shadow } = runtime.scene.getObjectByName('embodyCharacterKeyLight');
+  assert.equal(shadow.radius, 8);
+  assert.equal(shadow.camera.right - shadow.camera.left, 6);
   await runtime.rendering.setSettings({ preference: 'webgpu' });
   assert.equal(runtime.renderer.shadowMap.enabled, false);
+  assert.equal(runtime.renderer.shadowMap.type, PCFShadowMap);
   assert.equal(runtime.renderer.toneMappingExposure, 1.4);
+  assert.equal(shadow.radius, 8);
+  assert.equal(shadow.camera.top - shadow.camera.bottom, 6);
+  assert.equal(runtime.scene.background, null);
+  runtime.setSceneSettings({});
+  assert.equal(shadow.radius, 4);
+  assert.equal(shadow.camera.right - shadow.camera.left, 20);
   await runtime.dispose();
+});
+
+test('edits shadow filtering and coverage on the existing WebGL shadow camera', (t) => {
+  const host = container(), callbacks = resizeEvents(t);
+  const handle = createDefaultCharacterScene(host);
+  const { shadow } = handle.scene.getObjectByName('embodyCharacterKeyLight');
+  const initialProjection = shadow.camera.projectionMatrix.clone();
+  const initialMapSize = shadow.mapSize.clone();
+
+  const edited = handle.lighting.setSettings({ shadowSoftness: 14, shadowCoverage: 2 });
+  assert.equal(edited.shadowSoftness, 12);
+  assert.equal(edited.shadowCoverage, 4);
+  assert.equal(shadow.radius, 12);
+  assert.equal(shadow.camera.right - shadow.camera.left, 4);
+  assert.equal(shadow.camera.projectionMatrix.equals(initialProjection), false);
+  assert.ok(shadow.mapSize.equals(initialMapSize));
+  assert.equal(handle.scene.background, null);
+
+  handle.lighting.setPreset('contrast');
+  assert.equal(shadow.radius, 4);
+  assert.ok(shadow.camera.projectionMatrix.equals(initialProjection));
+  handle.dispose();
+  assertReleased(host, callbacks);
 });
 
 function webgpuAvailable(t, gpu = {}) {

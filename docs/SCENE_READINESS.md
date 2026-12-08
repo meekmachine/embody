@@ -52,6 +52,15 @@ instead of retaining another character's edits. Renderer preference and DOM/resi
 ownership remain factory settings. Backend replacement preserves the current
 character's shadow and lighting choices.
 
+Set `lighting.shadowSoftness` to a value from 0 to 12 shadow-map texels (default
+4) to control the width of the key-light shadow filter on WebGL and WebGPU.
+`lighting.shadowCoverage` sets the width and height of the square area seen by
+that light's shadow camera in scene units, from 4 to 20 (default 20). Smaller
+coverage concentrates the same shadow-map resolution on the character and
+nearby surfaces. Increase coverage if a larger or offset caster is clipped.
+The ground plane still uses `lighting.shadowOpacity` and follows
+`shadowPlane`; it can receive a shadow over a transparent scene background.
+
 Acceptance in the application should cover loading a saved custom profile, authored
 morph replay, saved annotation focus, manual animation controls, enabled hair,
 switching to a character with different or absent scene settings, cancelling a
