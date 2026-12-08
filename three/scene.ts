@@ -74,6 +74,7 @@ export type DefaultCharacterSceneOptions = {
 export type CharacterSceneConfiguration = Pick<DefaultCharacterSceneOptions,
   'type' | 'cameraFov' | 'shadows' | 'lightingPreset' | 'lighting' | 'shadowPlane'> & {
     background?: string | number | null;
+    portraitAppearance?: import('./portraitAppearance').PortraitAppearance;
   };
 
 export type DefaultCharacterSceneAsyncOptions = DefaultCharacterSceneOptions & {

@@ -1,9 +1,10 @@
-import { AnimationClip, BoxGeometry, Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from 'three';
+import { AnimationClip, BoxGeometry, Group, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, PerspectiveCamera, Scene, Texture } from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CharacterModelLoadResult } from '../../model';
 import type { CharacterSceneRenderer, ReadyDefaultCharacterScene } from '../../scene';
 import { createCharacterHost } from '../../characterHost';
 import type { CharacterHostPreparation } from '../../characterHost';
+import { listPortraitSurfaces } from '../../portraitAppearance';
 
 const acquisition = vi.hoisted(() => ({
   load: vi.fn(), scene: vi.fn(), release: vi.fn(), engines: [] as Array<{
@@ -69,6 +70,41 @@ beforeEach(() => {
 });
 
 describe('character host acquisition and disposal', () => {
+  it('applies portrait finishes to exact slots and restores the imported materials on replacement', async () => {
+    const authoredCornea = new MeshStandardMaterial({ name: 'Cornea', map: new Texture(), opacity: 0.25, transparent: true });
+    const authoredSkin = new MeshStandardMaterial({ name: 'Skin', roughness: 0.35 });
+    const eye = new Mesh(new BoxGeometry(), [authoredSkin, authoredCornea]); eye.name = 'Eye';
+    const other = new Mesh(new BoxGeometry(), authoredCornea); other.name = 'Other';
+    const loaded = model(); loaded.model.add(eye, other);
+    expect(listPortraitSurfaces(loaded.model)).toContainEqual({ meshName: 'Eye', materialName: 'Cornea', materialIndex: 1 });
+    acquisition.scene.mockResolvedValueOnce(scene());
+    const replacement = model();
+    acquisition.load.mockResolvedValueOnce(loaded).mockResolvedValueOnce(replacement);
+    const host = await createCharacterHost({ container, character: {
+      modelUrl: 'portrait.glb',
+      scene: { portraitAppearance: [
+        { meshName: 'Eye', materialName: 'Skin', materialIndex: 0, role: 'skin', strength: 0.7 },
+        { meshName: 'Eye', materialName: 'Cornea', materialIndex: 1, role: 'cornea', strength: 0.8 },
+        { meshName: 'Other', materialName: 'Stale name', materialIndex: 0, role: 'tearLine', strength: 1 },
+      ] },
+    } });
+    const [skin, cornea] = eye.material as MeshPhysicalMaterial[];
+    expect(skin).toBeInstanceOf(MeshPhysicalMaterial);
+    expect(skin.roughness).toBeGreaterThan(authoredSkin.roughness);
+    expect(skin.sheen).toBeGreaterThan(0);
+    expect(cornea).toBeInstanceOf(MeshPhysicalMaterial);
+    expect(cornea).toMatchObject({ clearcoat: 0.8, transparent: true, opacity: 0.25 });
+    expect(cornea.map).toBe(authoredCornea.map);
+    expect(other.material).toBe(authoredCornea);
+    const dispose = vi.spyOn(cornea, 'dispose');
+    const disposeTexture = vi.spyOn(authoredCornea.map!, 'dispose');
+    await host.setCharacter({ modelUrl: 'authored.glb' });
+    expect(eye.material).toEqual([authoredSkin, authoredCornea]);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(disposeTexture).not.toHaveBeenCalled();
+    await host.dispose();
+  });
+
   it('invalidates geometry before cleanup and memoizes reentrant observer disposal', async () => {
     acquisition.scene.mockResolvedValueOnce(scene()); acquisition.load.mockResolvedValueOnce(model());
     const host = await createCharacterHost({ container, character: { modelUrl: 'geometry-lifetime.glb' } });

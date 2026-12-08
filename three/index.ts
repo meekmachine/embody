@@ -919,6 +919,8 @@ export type { GazeGeometryFacts, GazeGeometryObservation } from './gazeGeometry'
 export { acquireCharacterSceneVideoCapture } from './sceneVideoCapture';
 export type { CharacterSceneVideoCapture, CharacterSceneVideoCaptureOptions } from './sceneVideoCapture';
 export * from './scenery';
+export { listPortraitSurfaces, normalizePortraitAppearance } from './portraitAppearance';
+export type { PortraitAppearance, PortraitSurface, PortraitSurfaceRole } from './portraitAppearance';
 
 export * from './editor/SkeletonOverlay';
 export * from './editor/morphVertexPreview';
