@@ -18,6 +18,7 @@ import {
 } from 'three';
 export * from './annotations/index';
 export * from './vrm-animation';
+export type { IKSolver, IKGoal, IKJointLimit, IKReport, IKState, IKHumanoidChain, IKVector3, IKQuaternion } from './ik';
 export * from './authoring';
 export * from './character';
 export * from './characterHost';

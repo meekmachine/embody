@@ -120,6 +120,7 @@ payloads. Do not hand-edit generated Wasm declarations to make an example fit.
 | Capture or reuse of reference poses, clip conversion | [Animation reference poses](ANIMATION_REFERENCE_POSES.md) |
 | Inheritance of current values at clip creation | [Inherited clip starts](INHERITED_CLIP_STARTS.md) |
 | Humanoid roles, AU/profile authoring | [Body controls](body-controls.md) and README AU control/clip contracts |
+| IK goals, solver selection, constraint render lifecycle | [IK contract](IK.md); [adapter boundary](ADAPTER_TARGETS.md) |
 | Benchmark or performance claim | [Runtime benchmarks](RUNTIME_BENCHMARKS.md), including measured workload and limits |
 
 For numeric or binary contracts, state ranges, units, layout and invalid-input

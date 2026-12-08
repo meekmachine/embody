@@ -87,6 +87,13 @@ The host animation library (Three `AnimationMixer`, Unity Animator, etc.) owns
 clip playback, lerping, blending, looping, seeking, and crossfades. Rust must
 not sample or lerp clips on the hot path.
 
+For spatial limb constraints, the native character provides `setIKGoal`,
+`setIKSolver`, `releaseIKGoal`, `getIKChains` and `getIKState`. Choose `twoBone`,
+`ccd`, `fabrik` or `dls` through the same goal API. Rust solves bounded model-space
+chains; the existing Three render step applies constraints after mixer sampling.
+See [IK goals and lifecycle](docs/IK.md) for units, joint limits, solver behavior,
+Polymer scheduling and session-only LoomLarge controls.
+
 For portable body clips, Rust converts Mixamo references/keys into standard
 VRM Animation 1.0 `.vrma` GLB files and retargets supported humanoid tracks.
 The Three adapter exposes `convertMixamoFbxToVrmAnimations`,
