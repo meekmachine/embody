@@ -202,6 +202,17 @@ expose `rendering`; their backend/renderer getters stay non-null. Its async
 `dispose()`. `rendering.preference` takes precedence over the legacy `renderer`
 option when supplied. No host renderer-switch hook or page reload is required.
 
+## Directional light settings
+
+`scene.lighting` and `lighting.setSettings()` accept azimuth, elevation, and
+six-digit sRGB hex colors for key, fill, and rim lights. For example,
+`{ keyLightAzimuthDegrees: -45, keyLightElevationDegrees: 20, keyLightColor: '#ffdfb8' }`
+puts warm light above and to the left of the scene's +Z axis as viewed from +Z.
+Azimuth is measured from +Z toward +X and clamped to ±180°. Elevation is measured
+from the horizontal plane and clamped to ±89°. Light target and distance stay
+fixed. Full scene updates and built-in lighting presets use the existing light
+rig for omitted placement fields, and live patches preserve fields they omit.
+
 ## Borrowing renderer and character resources
 
 `acquireCharacterSceneVideoCapture(rendering, { fps: 30 })` returns a live

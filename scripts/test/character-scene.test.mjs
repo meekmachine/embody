@@ -270,6 +270,41 @@ for (const synchronous of [false, true]) {
   });
 }
 
+test('light placement previews independently and restores the original rig on preset or character changes', async () => {
+  for (const create of [createDefaultCharacterScene, createWebGLSceneAsync]) {
+    const handle = await create(container(), { manageResize: false });
+    const key = handle.scene.getObjectByName('embodyCharacterKeyLight');
+    const fill = handle.scene.getObjectByName('embodyCharacterFillLight');
+    const rim = handle.scene.getObjectByName('embodyCharacterRimLight');
+    const initialKey = key.position.clone();
+    const initialFill = fill.position.clone();
+    const originalDistance = key.position.length();
+    assert.ok(initialKey.distanceTo({ x: 4.5, y: 7.5, z: 6.2 }) < 1e-9);
+    assert.equal(key.color.getHexString(), 'fffbf4');
+
+    handle.lighting.setSettings({
+      keyLightAzimuthDegrees: -90, keyLightElevationDegrees: 0, keyLightColor: '#12ABEF',
+      fillLightElevationDegrees: 120, rimLightColor: '#123456',
+    });
+    assert.ok(key.position.distanceTo({ x: -originalDistance, y: 0, z: 0 }) < 1e-9);
+    assert.equal(key.color.getHexString(), '12abef');
+    assert.equal(handle.lighting.getSettings().keyLightColor, '#12abef');
+    assert.equal(handle.lighting.getSettings().fillLightElevationDegrees, 89);
+    assert.equal(rim.color.getHexString(), '123456');
+
+    handle.lighting.setPreset('contrast');
+    assert.ok(key.position.distanceTo(initialKey) < 1e-9);
+    assert.ok(fill.position.distanceTo(initialFill) < 1e-9);
+    assert.equal(rim.color.getHexString(), 'dde8ff');
+
+    handle.setSceneSettings({ lighting: { keyLightColor: '#000000', rimLightElevationDegrees: NaN } });
+    assert.equal(key.color.getHexString(), '000000');
+    handle.setSceneSettings({ lighting: { keyLightColor: 'url(bad)' } });
+    assert.equal(key.color.getHexString(), 'fffbf4');
+    await handle.dispose();
+  }
+});
+
 test('character shadow settings survive a renderer backend replacement', async (t) => {
   webgpuAvailable(t);
   const host = container();
