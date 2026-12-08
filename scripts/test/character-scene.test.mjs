@@ -7,7 +7,7 @@ const entry = new URL(process.env.EMBODY_SCENE_SOURCE === '1' ? '../../three/sce
 const fixture = new URL('../fixtures/character-scene/three.mjs', import.meta.url);
 register('../fixtures/character-scene/loader.mjs', import.meta.url, { data: { entry: entry.href, fixture: fixture.href } });
 const { control } = await import(fixture.href);
-const { createDefaultCharacterScene, createDefaultCharacterSceneAsync, createDefaultCharacterSceneRuntime } = await import(entry.href);
+const { createDefaultCharacterScene, createDefaultCharacterSceneAsync, createDefaultCharacterSceneRuntime, normalizeDefaultCharacterLightingSettings } = await import(entry.href);
 const captureEntry = new URL(process.env.EMBODY_SCENE_SOURCE === '1' ? '../../three/sceneVideoCapture.ts' : '../../dist/three.js', import.meta.url);
 const { acquireCharacterSceneVideoCapture } = await import(captureEntry.href);
 
@@ -991,4 +991,65 @@ test('a failing release callback rejects without blocking later renderer acquisi
   await assert.rejects(runtime.rendering.releaseSceneResources(() => { throw new Error('model disposal failed'); }), /model disposal failed/);
   const lease = runtime.rendering.acquireRenderer(); lease.release();
   await runtime.dispose(); assertReleased(host, callbacks);
+});
+
+
+test('lighting environments switch, rotate, and recover without changing the backdrop', async (t) => {
+  webgpuAvailable(t);
+  const host = container(), callbacks = resizeEvents(t);
+  const runtime = createDefaultCharacterSceneRuntime(host, { renderer: 'webgl', background: 0x203040 });
+  await runtime.ready;
+  const { scene, lighting } = runtime;
+  const background = scene.background;
+  const studio = control.environments[0];
+
+  lighting.setSettings({ environmentPreset: 'interior', environmentRotationDegrees: 90, environmentIntensity: .6 });
+  const interior = control.environments[1];
+  assert.equal(control.pmrems[0].room.name, 'CharacterEnvironment:interior');
+  assert.equal(control.pmrems[0].room.children.length, 0, 'release temporary capture geometry');
+  assert.equal(studio.disposeCount, 1);
+  assert.equal(scene.environment, interior.texture);
+  assert.equal(scene.environmentIntensity, .6);
+  assert.equal(scene.environmentRotation.y, Math.PI / 2);
+  assert.equal(scene.background, background);
+
+  lighting.setSettings({ environmentRotationDegrees: -90, environmentIntensity: .8 });
+  assert.equal(scene.environment, interior.texture, 'rotation and intensity reuse the map');
+  assert.equal(scene.environmentRotation.y, -Math.PI / 2);
+  assert.equal(scene.environmentIntensity, .8);
+  const failure = new Error('environment generation failed');
+  control.failure.environment = failure;
+  assert.throws(() => lighting.setSettings({ environmentPreset: 'daylight' }), failure);
+  assert.equal(lighting.getSettings().environmentPreset, 'interior');
+  assert.equal(scene.environment, interior.texture);
+  delete control.failure.environment;
+
+  await runtime.rendering.setSettings({ preference: 'webgpu' });
+  assert.equal(interior.disposeCount, 1);
+  assert.equal(control.pmrems[1].room.name, 'CharacterEnvironment:interior');
+  assert.equal(scene.environment, control.environments[2].texture);
+  assert.equal(scene.environmentRotation.y, -Math.PI / 2);
+  lighting.setSettings({ envMapEnabled: false, environmentPreset: 'overcast' });
+  assert.equal(scene.environment, null);
+  assert.equal(scene.environmentIntensity, 0);
+  lighting.setSettings({ envMapEnabled: true });
+  assert.equal(control.pmrems[1].room.name, 'CharacterEnvironment:overcast');
+  assert.equal(scene.environmentRotation.y, -Math.PI / 2);
+
+  runtime.setSceneSettings({});
+  assert.equal(lighting.getSettings().environmentPreset, 'studio');
+  assert.equal(scene.environmentRotation.y, 0);
+  await runtime.dispose();
+  assertReleased(host, callbacks);
+});
+
+test('legacy and invalid environment settings resolve to Studio, with rotation clamped in degrees', () => {
+  const legacy = normalizeDefaultCharacterLightingSettings({ environmentIntensity: 0 });
+  assert.equal(legacy.environmentPreset, 'studio');
+  assert.equal(legacy.environmentRotationDegrees, 0);
+  assert.equal(legacy.environmentIntensity, 0);
+  const invalid = normalizeDefaultCharacterLightingSettings({ environmentPreset: 'unsupported', environmentRotationDegrees: '90' });
+  assert.equal(invalid.environmentPreset, 'studio');
+  assert.equal(invalid.environmentRotationDegrees, 0);
+  assert.equal(normalizeDefaultCharacterLightingSettings({ environmentRotationDegrees: 360 }).environmentRotationDegrees, 180);
 });
