@@ -153,6 +153,15 @@ entry, and restores render order, opacity, transparency, depth flags and blendin
 from `material`. Omitted fields leave the model's current values unchanged.
 Replaying identical material values during a mapping edit leaves the material
 version unchanged; render-order-only edits also avoid invalidating material programs.
+
+With a bound character, `engine.getMeshMaterialSurfaces(name)` lists supported
+material slots. `engine.setMeshMaterialConfig(name, { surfaces: { 0: { roughness: 0.6 } } })`
+edits the first material of a uniquely named mesh. Saved `material.surfaces`
+entries can change roughness and metalness on standard materials, normal map
+strength relative to the imported vector when a normal map is present, and
+clearcoat and its roughness on physical materials. The adapter owns copies for
+edited slots, so meshes sharing a source material keep their imported values.
+Profile replay restores omitted surface settings from the imported material.
 Polymer calls this adapter during model binding and profile replacement; hosts
 do not need a separate mesh-visibility replay loop.
 

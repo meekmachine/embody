@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  AnimationClip, Bone, BufferGeometry, Group, Mesh, MeshBasicMaterial,
+  AnimationClip, Bone, BufferGeometry, Group, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, Texture,
   InterpolateDiscrete, NumberKeyframeTrack, Quaternion, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack,
 } from 'three';
 import {
@@ -349,6 +349,53 @@ test('mesh selection replacement preserves unchanged material programs and clear
   host.setProfile({ ...configured, meshes: { Face: { material: { opacity: 0.4, transparent: true } } } });
   assert.equal(face.material.opacity, 0.4);
   assert.ok(face.material.version > version, 'authored material changes still reach the renderer');
+});
+
+test('surface overrides replay on one material slot and preserve shared imports', t => {
+  const rig = model();
+  const normalMap = new Texture();
+  const surface = new MeshPhysicalMaterial({ roughness: 0.8, metalness: 0.2, normalMap });
+  surface.normalScale.set(0.75, -0.5);
+  const unlit = rig.face.material;
+  rig.face.material = [unlit, surface];
+  const other = mesh('Other');
+  other.material.dispose();
+  other.material = surface;
+  rig.root.add(other);
+  const first = {
+    ...profile,
+    meshes: { Face: { material: { surfaces: { 1: { roughness: 0.3, normalMapStrength: 1.5 } } } } },
+  };
+  const { host } = fixture(t, { rig, config: { profileMode: 'profile', profile: first } });
+  t.after(() => normalMap.dispose());
+  const [, edited] = rig.face.material;
+  assert.notEqual(edited, surface);
+  assert.equal(rig.face.material[0], unlit);
+  assert.equal(other.material, surface);
+  assert.equal(surface.roughness, 0.8);
+  assert.equal(edited.roughness, 0.3);
+  assert.equal(edited.normalMap, normalMap);
+  assert.deepEqual(edited.normalScale.toArray(), [1.125, -0.75]);
+  assert.deepEqual(host.getMeshMaterialSurfaces('Face').map(slot => slot.slot), [1]);
+
+  host.setMeshMaterialConfig('Face', { surfaces: { 1: { clearcoat: 0.7, metalness: 0 } } } });
+  assert.equal(edited.clearcoat, 0.7);
+  assert.equal(edited.metalness, 0);
+  assert.deepEqual(host.getProfile().meshes.Face.material.surfaces[1], {
+    roughness: 0.3, normalMapStrength: 1.5, clearcoat: 0.7, metalness: 0,
+  });
+
+  host.setProfile(profile);
+  assert.equal(rig.face.material[1], edited, 'same model keeps the owned material copy');
+  assert.equal(edited.roughness, 0.8);
+  assert.equal(edited.clearcoat, 0);
+  assert.deepEqual(edited.normalScale.toArray(), [0.75, -0.5]);
+
+  let released = false;
+  edited.addEventListener('dispose', () => { released = true; });
+  host.dispose();
+  assert.equal(rig.face.material[1], surface);
+  assert.equal(released, true);
 });
 
 test('preset selection and authored mix defaults survive profile replacement', t => {

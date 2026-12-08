@@ -387,6 +387,17 @@ fn merge_material(base: &mut MeshMaterialData, extension: MeshMaterialData) {
     replace_option(&mut base.depth_write, extension.depth_write);
     replace_option(&mut base.depth_test, extension.depth_test);
     replace_option(&mut base.blending, extension.blending);
+    if let Some(surfaces) = extension.surfaces {
+        let base_surfaces = base.surfaces.get_or_insert_with(BTreeMap::new);
+        for (slot, extension) in surfaces {
+            let base = base_surfaces.entry(slot).or_default();
+            replace_option(&mut base.roughness, extension.roughness);
+            replace_option(&mut base.metalness, extension.metalness);
+            replace_option(&mut base.normal_map_strength, extension.normal_map_strength);
+            replace_option(&mut base.clearcoat, extension.clearcoat);
+            replace_option(&mut base.clearcoat_roughness, extension.clearcoat_roughness);
+        }
+    }
     base.extensions.extend(extension.extensions);
 }
 
@@ -890,14 +901,23 @@ mod tests {
                         "material": {
                             "renderOrder": 2,
                             "transparent": true,
-                            "depthWrite": true
+                            "depthWrite": true,
+                            "surfaces": {
+                                "0": { "roughness": 0.7, "normalMapStrength": 1.25 },
+                                "1": { "clearcoat": 0.5 }
+                            }
                         }
                     }
                 }
             }),
             json!({
                 "meshes": {
-                    "EyeOcclusion": { "material": { "opacity": 0.5 } }
+                    "EyeOcclusion": {
+                        "material": {
+                            "opacity": 0.5,
+                            "surfaces": { "0": { "roughness": 0 } }
+                        }
+                    }
                 }
             }),
         );
@@ -909,6 +929,10 @@ mod tests {
             2
         );
         assert_eq!(merged["meshes"]["EyeOcclusion"]["material"]["opacity"], 0.5);
+        assert_eq!(
+            merged["meshes"]["EyeOcclusion"]["material"]["surfaces"],
+            json!({ "0": { "roughness": 0.0, "normalMapStrength": 1.25 }, "1": { "clearcoat": 0.5 } }),
+        );
     }
 
     #[test]
