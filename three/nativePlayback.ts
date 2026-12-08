@@ -44,6 +44,10 @@ export type ThreeNativePlaybackBinding = {
   mixer?: AnimationMixer;
   /** Apply renderer effects using the existing scene clock; never starts a loop. */
   onFrame?: (deltaSeconds: number) => void;
+  /** Restore previous constraint writes before native original-state capture. */
+  beforeSample?: () => void;
+  /** Apply renderer-neutral constraint results after native sampling. */
+  constrainPose?: () => void;
 };
 type BoundPlayback = ThreeNativePlaybackBinding & { mixer: AnimationMixer };
 
@@ -120,7 +124,7 @@ export class ThreeNativePlaybackConnector {
     this.afterSample = binding.afterSample;
     this.binding.mixer.addEventListener('finished', this.finished);
     this.rendering = bindPlaybackRendering(binding.model, this.binding.mixer,
-      this.afterFrame, this.sampleResponse);
+      this.afterFrame, this.sampleResponse, () => this.binding.beforeSample?.(), () => this.binding.constrainPose?.());
   }
 
   private readonly afterFrame = (deltaSeconds: number): void => {
@@ -138,7 +142,7 @@ export class ThreeNativePlaybackConnector {
       this.binding = { ...binding, mixer: binding.mixer ?? new AnimationMixer(binding.model) };
       this.binding.mixer.addEventListener('finished', this.finished);
       this.rendering = bindPlaybackRendering(binding.model, this.binding.mixer,
-        this.afterFrame, this.sampleResponse);
+        this.afterFrame, this.sampleResponse, () => this.binding.beforeSample?.(), () => this.binding.constrainPose?.());
       this.rendering.setEnabled(this.renderingEnabled);
     });
   }
@@ -179,7 +183,7 @@ export class ThreeNativePlaybackConnector {
 
   setRendering(enabled: boolean): void {
     this.beforeOperation();
-    if (enabled === this.renderingEnabled) return;
+    if (enabled === this.renderingEnabled) { this.binding.constrainPose?.(); return; }
     this.renderingEnabled = enabled;
     this.rendering.setEnabled(enabled);
     for (const resource of this.resources.values()) {
@@ -194,12 +198,14 @@ export class ThreeNativePlaybackConnector {
         resource.suspendedPaused = undefined;
       }
     }
+    this.binding.constrainPose?.();
   }
 
   setTimeScale(value: number): void {
     this.beforeOperation();
     if (!Number.isFinite(value)) throw new Error('Native mixer speed must be finite.');
     this.binding.mixer.timeScale = value;
+    this.binding.constrainPose?.();
   }
 
   fadeIn(handle: string, seconds: number): void { this.control(handle, { type: 'fadeIn', seconds }); }
@@ -307,6 +313,7 @@ export class ThreeNativePlaybackConnector {
 
   private beforeOperation(): void {
     if (this.disposed || this.sessionDisposed) throw new Error('Native playback connector is disposed.');
+    this.binding.beforeSample?.();
     this.retryPending();
   }
 
@@ -317,7 +324,8 @@ export class ThreeNativePlaybackConnector {
   private dispatch(serialized: string, clip?: AnimationClip, afterCommands?: () => void): Batch {
     const batch = JSON.parse(serialized) as Batch;
     this.pending.push({ batch, nextCommand: 0, clip, afterCommands });
-    this.drain();
+    try { this.drain(); }
+    finally { if (!this.disposed) this.binding.constrainPose?.(); }
     return batch;
   }
 

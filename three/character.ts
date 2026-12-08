@@ -19,6 +19,8 @@ import type { ThreeModelReferencePose, ThreeReferencePoseNode } from './referenc
 import { convertMixamoFbxToVrmAnimations, createAnimationClipFromVrmAnimation, inspectVrmAnimation } from './vrm-animation';
 import type { VrmAnimationFile, VrmAnimationInfo, VrmAnimationUnits } from './vrm-animation';
 import { ThreeNativePlaybackConnector } from './nativePlayback';
+import { ThreeIKController } from './ik';
+import type { IKGoal, IKSolver, IKState, IKHumanoidChain } from './ik';
 import { withComponentTracks } from './clipBindings';
 import type { ThreeNativePlaybackControl, ThreeNativePlaybackEvent, ThreeNativePlaybackOptions } from './nativePlayback';
 import type {
@@ -149,6 +151,7 @@ export class Embody {
   get model(): Object3D | undefined { return this.boundModel; }
   private inspection?: ThreeModelInspection;
   private connector?: ThreeNativePlaybackConnector;
+  private ik?: ThreeIKController;
   private profile: JsonObject;
   private profileSource: JsonObject;
   private readonly profileMode: 'preset' | 'profile';
@@ -254,6 +257,7 @@ export class Embody {
         }
       }
     } catch (error) { core.free(); throw error; }
+    this.ik?.dispose(); this.ik = undefined;
     try { this.connector?.dispose(); }
     catch (error) { core.free(); throw error; }
     this.core.free();
@@ -274,6 +278,7 @@ export class Embody {
     this.bones = inspection.bones;
     this.applier.setBindings(inspection);
     this.applier.applyMeshMaterialConfigs(model, profile.meshes ?? {});
+    this.ik = new ThreeIKController(model, inspection, profile);
     const session = new this.wasm.NativePlaybackSession();
     try {
       this.connector = new ThreeNativePlaybackConnector(session, {
@@ -290,6 +295,8 @@ export class Embody {
           if (this.playDepth) this.pendingReleases.push(playback);
           else this.forget(playback);
         },
+        beforeSample: () => this.ik?.restore(),
+        constrainPose: () => this.ik?.sample(),
         afterSample: (mixerDeltaSeconds) => this.sampleHairResponse(mixerDeltaSeconds, true),
       });
     }
@@ -827,6 +834,14 @@ export class Embody {
     if (!connector.getAction(playback.id)) this.forget(playback);
   }
 
+  supportsIK(): boolean { return true; }
+  getIKChains(): IKHumanoidChain[] { this.requireModel(); return this.ik!.humanoidChains(); }
+  setIKGoal(goal: IKGoal): void { this.requireModel(); this.ik!.setGoal(goal); }
+  setIKSolver(id: string, solver: IKSolver): void { this.requireModel(); this.ik!.setSolver(id, solver); }
+  releaseIKGoal(id: string): void { this.requireModel(); this.ik!.releaseGoal(id); }
+  clearIKGoals(): void { this.requireModel(); this.ik!.clear(); }
+  getIKState(): IKState { this.requireModel(); return this.ik!.state(); }
+
   supportsVrmAnimation(): boolean { return true; }
   convertMixamoFbxToVrmAnimations(bytes: ArrayBuffer, options: VrmAnimationUnits): VrmAnimationFile[] {
     this.requireModel();
@@ -1083,6 +1098,7 @@ export class Embody {
       // Compiled sources are Embody's own live-control and hair tracks.
       else if (playback.source.kind !== 'compiled') unreadable.push(name);
     }
+    for (const goal of this.ik?.state().goals ?? []) if ((goal.weight ?? 1) > 0) unreadable.push(`ik/${goal.id}`);
     return { ...parse<Omit<CharacterAUState, 'unreadable'>>(this.core.read_semantic_state(json(active))), unreadable };
   }
   /**
@@ -1264,6 +1280,7 @@ export class Embody {
   resetToNeutral(): void { this.clear(); }
   dispose(): void {
     if (this.disposed) return;
+    this.ik?.dispose(); this.ik = undefined;
     this.connector?.dispose();
     this.applier.clearMeshHighlights();
     this.core.free();

@@ -469,3 +469,14 @@ const detachGeometry: () => void = geometryHost.subscribeGazeGeometry((event: Ga
 // @ts-expect-error Geometry targets use a declared coordinate mode, not renderer handles.
 solveGazeGeometry({ ...geometryInput, target: { kind: 'mesh', name: 'Head' } });
 void sourceCoordinate; void remainingYaw; void detachGeometry;
+
+
+// The native API and all solver choices are part of the packed consumer surface.
+declare const ikCharacter: import('@lovelace_lol/embody/three').Embody;
+ikCharacter.setIKGoal({ id: 'hand', bones: ['arm', 'elbow', 'hand'], solver: 'twoBone', target: [1, 1, 0] });
+for (const solver of ['twoBone', 'ccd', 'fabrik', 'dls'] as const) ikCharacter.setIKSolver('hand', solver);
+const ikState: import('@lovelace_lol/embody/three').IKState = ikCharacter.getIKState();
+void ikState;
+// @ts-expect-error Solver names are closed.
+ikCharacter.setIKSolver('hand', 'unknown');
+ikCharacter.releaseIKGoal('hand');

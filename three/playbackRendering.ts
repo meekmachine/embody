@@ -2,12 +2,12 @@ import { Timer } from 'three';
 import type { AnimationMixer, Object3D } from 'three';
 import { publishSceneObservations } from './sceneObservations';
 
-type Binding = { mixer: AnimationMixer; enabled: boolean; disposed: boolean; afterFrame: (deltaSeconds: number) => void; afterSample?: (deltaSeconds: number) => void };
+type Binding = { mixer: AnimationMixer; enabled: boolean; disposed: boolean; afterFrame: (deltaSeconds: number) => void; afterSample?: (deltaSeconds: number) => void; beforeSample?: () => void; constrainPose?: () => void };
 const bindings = new WeakMap<Object3D, Set<Binding>>();
 
 /** Register native playback with the existing scene renderer; never starts a loop. */
-export function bindPlaybackRendering(model: Object3D, mixer: AnimationMixer, afterFrame: (deltaSeconds: number) => void, afterSample?: (deltaSeconds: number) => void) {
-  const binding: Binding = { mixer, enabled: true, disposed: false, afterFrame, afterSample };
+export function bindPlaybackRendering(model: Object3D, mixer: AnimationMixer, afterFrame: (deltaSeconds: number) => void, afterSample?: (deltaSeconds: number) => void, beforeSample?: () => void, constrainPose?: () => void) {
+  const binding: Binding = { mixer, enabled: true, disposed: false, afterFrame, afterSample, beforeSample, constrainPose };
   const entries = bindings.get(model) ?? new Set<Binding>();
   entries.add(binding);
   bindings.set(model, entries);
@@ -32,12 +32,15 @@ export function renderScenePlayback(scene: Object3D, timer: Timer): void {
   });
   const deltaSeconds = timer.getDelta();
   const elapsed = new Map<AnimationMixer, number>();
+  for (const binding of active) binding.beforeSample?.();
   for (const mixer of mixers) {
     // Physics advances forward even when a native animation plays backward;
     // its actual reversed pose determines the direction of the hair response.
     elapsed.set(mixer, Math.abs(deltaSeconds * mixer.timeScale));
     mixer.update(deltaSeconds);
   }
+  // Constraints operate once on the complete native pose, before pose observers.
+  for (const binding of active) if (binding.enabled && !binding.disposed) binding.constrainPose?.();
   // Observe the actual blended pose only after all native sampling. Response
   // samples are staged for the next native frame, without a second mixer pass.
   for (const binding of active) if (binding.enabled && !binding.disposed) {

@@ -112,6 +112,13 @@ Preset composition uses inherited AU metadata to preserve mapped body rotation
 groups alongside saved facial groups. An explicitly empty rotation table still
 disables rotations, and authored replacement groups retain their selected AUs.
 
+## IK alongside semantic controls
+
+[IK goals](IK.md) constrain the evaluated skeleton after native AU/baked playback.
+They retain their own targets and diagnostics; solved rotations do not overwrite
+live AU values, reconstruct AU curves or infer mapped morph contributions.
+Release returns the affected chain to its underlying FK animation.
+
 ## Persisted record migration
 
 The active `bodyControls` schema and named semantic pose/animation APIs are

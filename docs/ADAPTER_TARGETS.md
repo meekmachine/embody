@@ -14,6 +14,14 @@ Embody's renderer-neutral runtime is Rust/Wasm. A renderer adapter may only:
    the host's render step; an adapter must not start its own loop, interval or
    animation frame request for it.
 
+IK extends the host render boundary with an explicit constraint stage: restore
+previous constraint writes, sample native clips, pass the FK snapshot to Rust,
+apply solved local rotations, then observe the final pose. Rust's `IkRuntime`
+owns accepted goals and numerical solving. Adapters retain only renderer bindings
+and temporary capture/restore snapshots; Polymer supplies discrete commands.
+See [IK](IK.md). Spatial influence is a constraint blend, not a second clip clock
+or Rust animation sampler.
+
 An adapter must not resolve profiles, classify mesh categories, or maintain a
 second copy of AU/viseme runtime state. Clip time evaluation, blending, and
 lerping belong to the host mixer — not Rust.
