@@ -24,6 +24,12 @@ import { registerSceneRendering } from './sceneRenderingBinding';
 import { prepareModelSkinning } from './modelSkinning';
 import { disposeSceneBackground, setSceneBaseBackground } from './sceneBackground';
 import { endCharacterSceneVideoCaptures } from './sceneVideoCapture';
+import {
+  applyCharacterLightPlacement,
+  DEFAULT_CHARACTER_LIGHT_PLACEMENT,
+  normalizeCharacterLightPlacement,
+  type CharacterLightPlacement,
+} from './characterLightPlacement';
 
 export type DefaultCharacterLightingSettings = {
   envMapEnabled: boolean;
@@ -35,7 +41,7 @@ export type DefaultCharacterLightingSettings = {
   fillIntensity: number;
   rimIntensity: number;
   shadowOpacity: number;
-};
+} & Partial<CharacterLightPlacement>;
 
 export const DEFAULT_CHARACTER_LIGHTING_PRESETS = {
   cleanStudio: { id: 'cleanStudio', label: 'Soft Studio', settings: { envMapEnabled: true, environmentIntensity: .24, environmentBlur: .04, exposure: 1.08, ambientIntensity: .32, keyIntensity: .52, fillIntensity: .18, rimIntensity: .08, shadowOpacity: .22 } },
@@ -47,7 +53,10 @@ export const DEFAULT_CHARACTER_LIGHTING_PRESETS = {
 export type DefaultCharacterLightingPresetId = keyof typeof DEFAULT_CHARACTER_LIGHTING_PRESETS;
 export const DEFAULT_CHARACTER_LIGHTING_PRESET_ID: DefaultCharacterLightingPresetId = 'cleanStudio';
 export const DEFAULT_CHARACTER_LIGHTING_PRESET_IDS = Object.keys(DEFAULT_CHARACTER_LIGHTING_PRESETS) as DefaultCharacterLightingPresetId[];
-export const DEFAULT_CHARACTER_LIGHTING_SETTINGS: DefaultCharacterLightingSettings = { ...DEFAULT_CHARACTER_LIGHTING_PRESETS.cleanStudio.settings };
+export const DEFAULT_CHARACTER_LIGHTING_SETTINGS: DefaultCharacterLightingSettings & CharacterLightPlacement = {
+  ...DEFAULT_CHARACTER_LIGHTING_PRESETS.cleanStudio.settings,
+  ...DEFAULT_CHARACTER_LIGHT_PLACEMENT,
+};
 
 export const CHARACTER_SCENE_TYPES = {
   studio: { id: 'studio', label: 'Studio', description: 'Transparent background, soft studio lighting, ground shadow.', background: null, lightingPreset: 'cleanStudio', shadowPlane: true },
@@ -178,7 +187,7 @@ const finite = (value: unknown, min: number, max: number, fallback: number) => {
   return Number.isFinite(number) ? MathUtils.clamp(number, min, max) : fallback;
 };
 
-const normalize = (value: Partial<Record<keyof DefaultCharacterLightingSettings, unknown>>): DefaultCharacterLightingSettings => ({
+const normalize = (value: Partial<Record<keyof DefaultCharacterLightingSettings, unknown>>): DefaultCharacterLightingSettings & CharacterLightPlacement => ({
   envMapEnabled: typeof value.envMapEnabled === 'boolean' ? value.envMapEnabled : DEFAULT_CHARACTER_LIGHTING_SETTINGS.envMapEnabled,
   environmentIntensity: finite(value.environmentIntensity, 0, 1.5, DEFAULT_CHARACTER_LIGHTING_SETTINGS.environmentIntensity),
   environmentBlur: finite(value.environmentBlur, 0, .04, DEFAULT_CHARACTER_LIGHTING_SETTINGS.environmentBlur),
@@ -187,6 +196,7 @@ const normalize = (value: Partial<Record<keyof DefaultCharacterLightingSettings,
   keyIntensity: finite(value.keyIntensity, 0, 2.2, DEFAULT_CHARACTER_LIGHTING_SETTINGS.keyIntensity),
   fillIntensity: finite(value.fillIntensity, 0, 1.6, DEFAULT_CHARACTER_LIGHTING_SETTINGS.fillIntensity),
   rimIntensity: finite(value.rimIntensity, 0, 1.6, DEFAULT_CHARACTER_LIGHTING_SETTINGS.rimIntensity),
+  ...normalizeCharacterLightPlacement(value),
   shadowOpacity: finite(value.shadowOpacity, 0, .5, DEFAULT_CHARACTER_LIGHTING_SETTINGS.shadowOpacity),
 });
 
@@ -230,14 +240,14 @@ function createMutableCharacterLighting(scene: Scene, initial: Partial<DefaultCh
   const lifetime = createDisposer();
   try {
     const ambient = new HemisphereLight(0xf7fbff, 0x6b7280, 0);
-    const key = new DirectionalLight(0xfffbf4, 0);
-    const fill = new DirectionalLight(0xe8f0ff, 0);
-    const rim = new DirectionalLight(0xdde8ff, 0);
+    const key = new DirectionalLight(0xffffff, 0);
+    const fill = new DirectionalLight(0xffffff, 0);
+    const rim = new DirectionalLight(0xffffff, 0);
     ambient.name = 'embodyCharacterAmbientHemisphereLight'; ambient.position.set(0, 8, 0);
-    key.name = 'embodyCharacterKeyLight'; key.position.set(4.5, 7.5, 6.2); key.castShadow = true;
+    key.name = 'embodyCharacterKeyLight'; key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { near: .5, far: 50, left: -10, right: 10, top: 10, bottom: -10 }); key.shadow.bias = -.0001; key.shadow.radius = 4;
-    fill.name = 'embodyCharacterFillLight'; fill.position.set(-5.5, 4.2, 4.5);
-    rim.name = 'embodyCharacterRimLight'; rim.position.set(-3.5, 4.8, -5.4);
+    fill.name = 'embodyCharacterFillLight';
+    rim.name = 'embodyCharacterRimLight';
     lifetime.add(() => scene.remove(ambient, key, fill, rim));
     for (const light of [key, fill, rim]) lifetime.add(() => light.dispose());
     scene.add(ambient, key, fill, rim);
@@ -266,6 +276,9 @@ function createMutableCharacterLighting(scene: Scene, initial: Partial<DefaultCh
       scene.environment = target?.environment?.texture ?? null;
       scene.environmentIntensity = settings.envMapEnabled ? settings.environmentIntensity : 0;
       ambient.intensity = settings.ambientIntensity; key.intensity = settings.keyIntensity; fill.intensity = settings.fillIntensity; rim.intensity = settings.rimIntensity;
+      applyCharacterLightPlacement('key', key, settings);
+      applyCharacterLightPlacement('fill', fill, settings);
+      applyCharacterLightPlacement('rim', rim, settings);
       const plane = scene.getObjectByName('shadowPlane') as Mesh | undefined;
       for (const material of plane ? (Array.isArray(plane.material) ? plane.material : [plane.material]) : []) if (material instanceof ShadowMaterial) material.opacity = settings.shadowOpacity;
     };
@@ -290,7 +303,11 @@ function createMutableCharacterLighting(scene: Scene, initial: Partial<DefaultCh
     show(null);
     const controller = {
       getSettings: () => ({ ...settings }), getEnvironmentTexture: (): Texture | null => active?.environment?.texture ?? null,
-      setSettings, setPreset: (id: DefaultCharacterLightingPresetId) => setSettings(DEFAULT_CHARACTER_LIGHTING_PRESETS[id]?.settings ?? {}),
+      setSettings,
+      setPreset: (id: DefaultCharacterLightingPresetId) => {
+        const preset = DEFAULT_CHARACTER_LIGHTING_PRESETS[id];
+        return preset ? setSettings({ ...DEFAULT_CHARACTER_LIGHT_PLACEMENT, ...preset.settings }) : setSettings({});
+      },
       subscribe: (listener: (value: DefaultCharacterLightingSettings) => void) => {
         if (closed || lifetime.isDisposed()) throw new Error('Character lighting has been disposed.');
         listeners.add(listener); listener({ ...settings }); return () => { listeners.delete(listener); };
@@ -353,7 +370,7 @@ function constructDefaultCharacterScene<R extends CharacterSceneRenderer>(
       setSceneBaseBackground(scene, background == null ? null : new Color(background));
       camera.fov = value.cameraFov ?? 45; camera.updateProjectionMatrix();
       const preset = DEFAULT_CHARACTER_LIGHTING_PRESETS[value.lightingPreset ?? type.lightingPreset] ?? DEFAULT_CHARACTER_LIGHTING_PRESETS[DEFAULT_CHARACTER_LIGHTING_PRESET_ID];
-      lighting.setSettings({ ...preset.settings, ...value.lighting });
+      lighting.setSettings({ ...DEFAULT_CHARACTER_LIGHT_PLACEMENT, ...preset.settings, ...value.lighting });
       renderer.shadowMap.enabled = value.shadows ?? true;
       const showPlane = value.shadowPlane ?? type.shadowPlane;
       if (showPlane) ensureShadowPlane();
@@ -778,7 +795,7 @@ export function createDefaultCharacterSceneRuntime(
       setSceneBaseBackground(scene, background == null ? null : new Color(background));
       camera.fov = value.cameraFov ?? 45; camera.updateProjectionMatrix();
       const preset = DEFAULT_CHARACTER_LIGHTING_PRESETS[value.lightingPreset ?? type.lightingPreset] ?? DEFAULT_CHARACTER_LIGHTING_PRESETS[DEFAULT_CHARACTER_LIGHTING_PRESET_ID];
-      lighting.controller.setSettings({ ...preset.settings, ...value.lighting });
+      lighting.controller.setSettings({ ...DEFAULT_CHARACTER_LIGHT_PLACEMENT, ...preset.settings, ...value.lighting });
       if (active) active.renderer.shadowMap.enabled = value.shadows ?? true;
       const showPlane = value.shadowPlane ?? type.shadowPlane;
       if (showPlane) ensureShadowPlane();
