@@ -52,6 +52,19 @@ instead of retaining another character's edits. Renderer preference and DOM/resi
 ownership remain factory settings. Backend replacement preserves the current
 character's shadow and lighting choices.
 
+Set `character.scene.portraitAppearance` to apply skin, cornea, or tear-line
+shading to selected material slots. Use `listPortraitSurfaces(model)` for
+compatible slots. Save the exact mesh name, zero-based material index, material
+name, role, and strength from 0 to 1. Zero and omitted entries preserve the
+imported material. Missing, ambiguous, and renamed targets are skipped.
+
+Skin uses broader highlights and a subtle grazing sheen. Cornea and tear line
+add clearcoat while retaining imported textures and transparency. Both
+renderers use the same physical materials. The skin finish approximates
+softness with surface shading. It does not simulate scattering under skin.
+The host applies finishes before binding the engine and retires the cloned
+materials before releasing the model.
+
 Acceptance in the application should cover loading a saved custom profile, authored
 morph replay, saved annotation focus, manual animation controls, enabled hair,
 switching to a character with different or absent scene settings, cancelling a

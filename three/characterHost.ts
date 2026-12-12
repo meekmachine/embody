@@ -16,6 +16,7 @@ import type { AnnotationCharacterConfig, ThreeAnnotationControllerConfig } from 
 import type { Profile } from './authoringTypes';
 import { createGazeGeometryObservationSource } from './gazeGeometry';
 import type { GazeGeometryObservation } from './gazeGeometry';
+import { applyPortraitAppearance } from './portraitAppearance';
 
 export interface CharacterHostCharacterOptions extends CharacterModelTransform {
   modelUrl: string;
@@ -121,6 +122,7 @@ export async function createCharacterHost(options: CharacterHostOptions): Promis
     });
   };
   const visibility = new WeakMap<CharacterModelLoadResult['model'], boolean>();
+  const portraitMaterials = new WeakMap<CharacterModelLoadResult['model'], () => void>();
   const lifetime = new AbortController();
   const initial = new AbortController();
   activeChange = initial;
@@ -131,7 +133,13 @@ export async function createCharacterHost(options: CharacterHostOptions): Promis
   if (options.signal?.aborted) cancelCreation();
   const check = (signal: AbortSignal) => { if (disposed || lifetime.signal.aborted || signal.aborted) throw aborted(); };
   const releaseModel = async (value: CharacterModelLoadResult) => {
-    const release = () => disposeCharacterModel(state?.scene ?? null, value.model);
+    const release = () => {
+      try { portraitMaterials.get(value.model)?.(); }
+      finally {
+        portraitMaterials.delete(value.model);
+        disposeCharacterModel(state?.scene ?? null, value.model);
+      }
+    };
     if (state?.rendering) await state.rendering.releaseSceneResources(release);
     else release();
   };
@@ -155,6 +163,8 @@ export async function createCharacterHost(options: CharacterHostOptions): Promis
     catch (error) { lease.release(); throw error; }
   };
   const makeEngine = (value: CharacterModelLoadResult, character: CharacterHostCharacterOptions) => {
+    const releasePortrait = applyPortraitAppearance(value.model, character.scene?.portraitAppearance);
+    if (releasePortrait) portraitMaterials.set(value.model, releasePortrait);
     let profile = character.profile ?? options.embody?.profile;
     let annotationConfig = character.annotationConfig;
     if (profile) {
