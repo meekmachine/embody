@@ -6,7 +6,6 @@ import {
   MathUtils,
   Mesh,
   PCFShadowMap,
-  PCFSoftShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
   PMREMGenerator,
@@ -35,13 +34,17 @@ export type DefaultCharacterLightingSettings = {
   fillIntensity: number;
   rimIntensity: number;
   shadowOpacity: number;
+  shadowSoftness: number;
+  shadowCoverage: number;
 };
 
+const DEFAULT_SHADOW_SETTINGS = { shadowSoftness: 4, shadowCoverage: 20 } as const;
+
 export const DEFAULT_CHARACTER_LIGHTING_PRESETS = {
-  cleanStudio: { id: 'cleanStudio', label: 'Soft Studio', settings: { envMapEnabled: true, environmentIntensity: .24, environmentBlur: .04, exposure: 1.08, ambientIntensity: .32, keyIntensity: .52, fillIntensity: .18, rimIntensity: .08, shadowOpacity: .22 } },
-  softFill: { id: 'softFill', label: 'Soft Fill', settings: { envMapEnabled: true, environmentIntensity: .3, environmentBlur: .04, exposure: 1.1, ambientIntensity: .38, keyIntensity: .44, fillIntensity: .24, rimIntensity: .1, shadowOpacity: .18 } },
-  inspection: { id: 'inspection', label: 'Inspection', settings: { envMapEnabled: true, environmentIntensity: .45, environmentBlur: .035, exposure: 1.18, ambientIntensity: .48, keyIntensity: .58, fillIntensity: .32, rimIntensity: .14, shadowOpacity: .12 } },
-  contrast: { id: 'contrast', label: 'Contrast', settings: { envMapEnabled: true, environmentIntensity: .2, environmentBlur: .035, exposure: 1.08, ambientIntensity: .25, keyIntensity: .7, fillIntensity: .12, rimIntensity: .22, shadowOpacity: .28 } },
+  cleanStudio: { id: 'cleanStudio', label: 'Soft Studio', settings: { envMapEnabled: true, environmentIntensity: .24, environmentBlur: .04, exposure: 1.08, ambientIntensity: .32, keyIntensity: .52, fillIntensity: .18, rimIntensity: .08, shadowOpacity: .22, ...DEFAULT_SHADOW_SETTINGS } },
+  softFill: { id: 'softFill', label: 'Soft Fill', settings: { envMapEnabled: true, environmentIntensity: .3, environmentBlur: .04, exposure: 1.1, ambientIntensity: .38, keyIntensity: .44, fillIntensity: .24, rimIntensity: .1, shadowOpacity: .18, ...DEFAULT_SHADOW_SETTINGS } },
+  inspection: { id: 'inspection', label: 'Inspection', settings: { envMapEnabled: true, environmentIntensity: .45, environmentBlur: .035, exposure: 1.18, ambientIntensity: .48, keyIntensity: .58, fillIntensity: .32, rimIntensity: .14, shadowOpacity: .12, ...DEFAULT_SHADOW_SETTINGS } },
+  contrast: { id: 'contrast', label: 'Contrast', settings: { envMapEnabled: true, environmentIntensity: .2, environmentBlur: .035, exposure: 1.08, ambientIntensity: .25, keyIntensity: .7, fillIntensity: .12, rimIntensity: .22, shadowOpacity: .28, ...DEFAULT_SHADOW_SETTINGS } },
 } as const;
 
 export type DefaultCharacterLightingPresetId = keyof typeof DEFAULT_CHARACTER_LIGHTING_PRESETS;
@@ -188,6 +191,10 @@ const normalize = (value: Partial<Record<keyof DefaultCharacterLightingSettings,
   fillIntensity: finite(value.fillIntensity, 0, 1.6, DEFAULT_CHARACTER_LIGHTING_SETTINGS.fillIntensity),
   rimIntensity: finite(value.rimIntensity, 0, 1.6, DEFAULT_CHARACTER_LIGHTING_SETTINGS.rimIntensity),
   shadowOpacity: finite(value.shadowOpacity, 0, .5, DEFAULT_CHARACTER_LIGHTING_SETTINGS.shadowOpacity),
+  shadowSoftness: finite(typeof value.shadowSoftness === 'number' ? value.shadowSoftness : undefined,
+    0, 12, DEFAULT_SHADOW_SETTINGS.shadowSoftness),
+  shadowCoverage: finite(typeof value.shadowCoverage === 'number' ? value.shadowCoverage : undefined,
+    4, 20, DEFAULT_SHADOW_SETTINGS.shadowCoverage),
 });
 
 export const normalizeDefaultCharacterLightingSettings = (value: unknown) =>
@@ -235,7 +242,13 @@ function createMutableCharacterLighting(scene: Scene, initial: Partial<DefaultCh
     const rim = new DirectionalLight(0xdde8ff, 0);
     ambient.name = 'embodyCharacterAmbientHemisphereLight'; ambient.position.set(0, 8, 0);
     key.name = 'embodyCharacterKeyLight'; key.position.set(4.5, 7.5, 6.2); key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { near: .5, far: 50, left: -10, right: 10, top: 10, bottom: -10 }); key.shadow.bias = -.0001; key.shadow.radius = 4;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.near = .5;
+    key.shadow.camera.far = 50;
+    key.shadow.bias = -.0001;
+    // The default camera starts at a different width. Apply the initial footprint
+    // before registering shadows with either backend.
+    let shadowCoverage = 0;
     fill.name = 'embodyCharacterFillLight'; fill.position.set(-5.5, 4.2, 4.5);
     rim.name = 'embodyCharacterRimLight'; rim.position.set(-3.5, 4.8, -5.4);
     lifetime.add(() => scene.remove(ambient, key, fill, rim));
@@ -268,6 +281,16 @@ function createMutableCharacterLighting(scene: Scene, initial: Partial<DefaultCh
       ambient.intensity = settings.ambientIntensity; key.intensity = settings.keyIntensity; fill.intensity = settings.fillIntensity; rim.intensity = settings.rimIntensity;
       const plane = scene.getObjectByName('shadowPlane') as Mesh | undefined;
       for (const material of plane ? (Array.isArray(plane.material) ? plane.material : [plane.material]) : []) if (material instanceof ShadowMaterial) material.opacity = settings.shadowOpacity;
+      key.shadow.radius = settings.shadowSoftness;
+      if (shadowCoverage !== settings.shadowCoverage) {
+        shadowCoverage = settings.shadowCoverage;
+        const half = shadowCoverage / 2;
+        const camera = key.shadow.camera;
+        // Keep the same map allocation while spending more texels near the actor.
+        Object.assign(camera, { left: -half, right: half, top: half, bottom: -half });
+        camera.updateProjectionMatrix();
+        key.shadow.needsUpdate = true;
+      }
     };
     const prepare = (renderer: CharacterSceneRenderer, createPMREM: () => ScenePMREM): LightingRenderer => {
       const resources = createDisposer();
@@ -598,9 +621,9 @@ export function createDefaultCharacterSceneRuntime(
           const renderer = candidate.renderer;
           sizeRenderer(renderer, true);
           renderer.shadowMap.enabled = shadowsEnabled;
-          // WebGL PCF is already soft in supported Three versions; the old
-          // constant warns and is replaced on the first draw. Keep native filtering.
-          renderer.shadowMap.type = candidate.backend === 'webgl' ? PCFShadowMap : PCFSoftShadowMap;
+          // PCF samples the configured radius on both backends. The legacy
+          // WebGPU soft filter ignores radius.
+          renderer.shadowMap.type = PCFShadowMap;
           Object.assign(renderer.domElement.style, { display: 'block', width: '100%', height: '100%' });
           if (leaseCount) await leaseBarrier;
           check();
