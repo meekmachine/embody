@@ -184,15 +184,17 @@ test('viseme release fades its native contribution toward the captured rest pose
   } finally { rig.dispose(); }
 });
 
-test('viseme release fades native weight while the underlying clip keeps advancing', async () => {
+test('an accepted viseme release fades while a subsequently admitted clip advances', async () => {
   const rig = await fixture();
   try {
-    rig.play(0);
-    renderHostFrame(rig.host, 0.25);
     rig.host.setViseme(0, 1);
+    const release = rig.host.transitionViseme(0, 0, 80);
+    const underlying = rig.play(0);
+    underlying.seek(0.25);
     renderHostFrame(rig.host, 0);
     near(rig.value(), 0.65, 'live and public actions use equal native weights');
-    const done = observe(rig.host.transitionViseme(0, 0, 80));
+    assert.throws(() => rig.host.transitionViseme(0, 1, 80), error => error.code === 'LIVE_CONTROL_LOCKED');
+    const done = observe(release);
     renderHostFrame(rig.host, 0.04);
     near(rig.host.getViseme(0), 0, 'release is canonical before interpolation');
     near(rig.value(), (0.316 + 0.5) / 1.5, 'half release weight mixes with the current public sample');
@@ -293,14 +295,17 @@ test('120 ms direct morph transition samples the current rendered value and keep
     renderHostFrame(rig.host, 0.06);
     near(rig.value(), 1, 'direct morph endpoint');
     await settled(done, true, 'morph handle resolves');
-    rig.play(0, [0.7, 0.7]);
     const zero = observe(rig.host.transitionMorph('A', 0, 120));
+    const underlying = rig.play(0, [0.7, 0.7]);
+    assert.throws(() => rig.host.transitionMorph('A', 0.5, 120), error => error.code === 'LIVE_CONTROL_LOCKED');
     renderHostFrame(rig.host, 0.12);
     await settled(zero, true, 'zero morph handle resolves');
     near(rig.value(), 0.35, 'explicit zero still contributes equal native weight beside the public clip');
+    assert.throws(() => rig.host.releaseMorph('A'), error => error.code === 'LIVE_CONTROL_LOCKED');
+    underlying.stop();
     rig.host.releaseMorph('A');
     renderHostFrame(rig.host, 0);
-    near(rig.value(), 0.7, 'explicit release returns the clip');
+    near(rig.value(), 0, 'explicit release after stopping the owner restores the captured reference');
   } finally { rig.dispose(); }
 });
 
@@ -446,11 +451,12 @@ test('timed AU writes preserve unrelated constant mixer channels and unmapped mo
 test('AU release fades native weight toward the changing underlying clip without an endpoint jump', async () => {
   const rig = await fixture();
   try {
-    rig.play(0);
-    renderHostFrame(rig.host, 0.25);
     rig.host.setAU(200, 0.9);
+    const release = rig.host.transitionAU(200, 0, 200);
+    const underlying = rig.play(0);
+    underlying.seek(0.25);
     renderHostFrame(rig.host, 0);
-    const done = observe(rig.host.transitionAU(200, 0, 200));
+    const done = observe(release);
     near(rig.host.getAU(200), 0, 'canonical AU releases at command time');
     near(rig.value(), 0.6, 'release keeps the equal-weight native mixed pose');
     renderHostFrame(rig.host, 0.05);
@@ -470,11 +476,11 @@ test('AU release fades native weight toward the changing underlying clip without
 test('pausing a release preserves its native fade weight while the public clip advances', async () => {
   const rig = await fixture();
   try {
-    rig.play(0);
-    renderHostFrame(rig.host, 0.25);
     rig.host.setAU(200, 0.9);
-    renderHostFrame(rig.host, 0);
     const handle = rig.host.transitionAU(200, 0, 200);
+    const underlying = rig.play(0);
+    underlying.seek(0.25);
+    renderHostFrame(rig.host, 0);
     const done = observe(handle);
     renderHostFrame(rig.host, 0.05);
     near(rig.value(), (0.32 + 0.9 * 0.75) / 1.75, 'release has consumed one quarter of its fade');

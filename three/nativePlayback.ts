@@ -447,8 +447,12 @@ export class ThreeNativePlaybackConnector {
         break;
       case 'fadeOut':
         resource.pausedFade = undefined;
-        if (control.seconds === 0) this.notifications.push({ type: 'cancelled', handle: command.handle });
-        else { action.fadeOut(control.seconds); resource.fadingOut = true; if (resource.explicitlyPaused || !this.renderingEnabled) this.pauseFade(resource); }
+        // A stopped, explicitly paused request has no future resume owner.
+        // Release it now rather than parking a fade that can never finish.
+        // Native completion's clamped hold is different: its fade still uses
+        // the mixer clock. Render suspension alone also retains its fade.
+        if (control.seconds === 0 || resource.explicitlyPaused) this.notifications.push({ type: 'cancelled', handle: command.handle });
+        else { action.fadeOut(control.seconds); resource.fadingOut = true; if (!this.renderingEnabled) this.pauseFade(resource); }
         break;
       case 'stop': throw new Error('Rust must translate stop into a resource release.');
     }

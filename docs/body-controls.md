@@ -99,6 +99,69 @@ not fall back to unselected skin/clothing targets.
 or saved profile defaults. The same compiler emits all saved bone and morph
 outputs. Native playback owns timing, interpolation, cancellation and blending.
 
+### Live control availability and saved poses
+
+Caller animation actions own their concrete emitted targets until native release,
+including paused actions, completed held actions, and actions fading out. Before
+writing canonical state, live AU, continuum, viseme, morph, mix-strength, clear,
+and transition setters reject intersecting targets with `LiveControlLockedError`
+(`code: 'LIVE_CONTROL_LOCKED'`, `availability`). Unrelated targets remain editable.
+Internal live transitions and hair actions do not create these caller locks.
+
+A stop with a positive fade duration releases an explicitly paused action
+immediately. A paused fade has no future resume owner after removal; it cannot
+retain a frozen pose or its control locks. This shared native fade-out policy also
+applies to paused outgoing crossfade actions. Running actions and naturally
+completed clamped holds retain their configured native fades. Render suspension
+alone retains a pending fade until rendering resumes. Pausing an already running
+fade still freezes it until an explicit resume or stop.
+
+`getLiveControlAvailability(query?)` returns `{bindingGeneration, revision,
+available, blockers}`. Each blocker contains `{name, actionId, targets,
+keepPoseSupported}` from its actual native clip. Queries select an AU, continuum,
+viseme, morph, exact bone name/role plus rotation/position/scale property, or
+concrete targets. AU queries include both directions of a configured continuum.
+`subscribeLiveControlAvailability(listener)` sends an initial snapshot and native
+lifecycle changes; unsubscribe is idempotent. Hosts subscribe rather than poll
+frames. Old model handles cannot admit playback after rebinding.
+
+`CharacterPlaybackHandle.retireDefinition(): void` retires the exact captured
+source independently of its native playback. It is idempotent, including after
+replacement, rebinding or disposal. Only a matching source identity in the same
+binding can remove the current source/compiled catalog entry. Newer same-name
+definitions and admitted actions/fades remain intact. Prepared and replay handles
+sharing a retired source cannot start it again; sample-restyle edits also reject
+rather than reinserting compiled data. Native pause/resume/seek/speed operations
+remain available on admitted actions. A host retaining plain authored
+snippet data can build a fresh definition for an explicit replay. Generated
+producer cleanup should stop its instance and then retire its definition; stopping
+alone deliberately preserves the reusable definition. This does not delete saved
+application records or choose the host's library-retention policy.
+
+`buildPoseClip(name, pose, options)` prepares a native handle without applying
+live values; `playPose` prepares and plays it. `CharacterPoseInput` accepts sparse
+`aus`, `auBalances`, `auMixWeights`, `morphs`, and `bones`. Raw bones retain local
+quaternion or Euler rotation (degrees and explicit order), position and scale.
+Rust resolves exact current names/profile roles and rejects unresolved or
+ambiguous bindings before native admission. The caller supplies its intended AU
+selection and explicit clears; `includeFacialExpression` is metadata rather than
+a second target-selection policy. For mapped saved poses, AU-emitted destinations
+win over duplicate saved raw outputs; other duplicate raw destinations reject.
+
+A normal saved pose temporarily replaces overlapping internal live native
+outputs. Its release restores that live baseline, without restarting unrelated
+live transitions. Unrelated edits cannot recreate the baseline under a held pose.
+`stopAnimationKeepPose(name)` explicitly releases a transferable action and makes
+its pose editable; held completion alone does not release ownership. The result
+is `{accepted, reason?}`. Supported cases are isolated, full-weight additive
+numeric-AU clips with compatible live mappings, and constant AU-only normal saved
+poses whose candidate live outputs Rust proves equivalent to compiled outputs.
+Overlapping actions, partial weights/fades, baked or typed sources, raw bone/morph
+poses, conflicting live mappings and out-of-range values reject without releasing
+the action or changing live state. This API does not infer AU values from arbitrary
+rendered tracks. `readAUState().total` remains semantic aggregation, not an inverse
+of the final blended rig pose.
+
 Reset controls by setting the selected mapped AU IDs to zero. There is no
 separate Body reset owner or cached list of named-control action IDs.
 

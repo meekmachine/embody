@@ -82,6 +82,16 @@ try {
   step(0.0625); close(connector.getAction(fading).getEffectiveWeight(), pausedFadeWeight / 2);
   step(0.0625); assert.equal(connector.getAction(fading), undefined);
 
+  const pausedStop = connector.playNativeClip(clip, { loop: { mode: 'repeat' } });
+  step(0.25);
+  connector.control(pausedStop, { type: 'pause' });
+  assert.throws(() => connector.fadeOut(pausedStop, -1), /nonnegative/, 'paused releases still validate the requested duration');
+  assert(connector.getAction(pausedStop), 'invalid fade retains the paused request');
+  connector.fadeOut(pausedStop, 0.12);
+  assert.equal(connector.getAction(pausedStop), undefined, 'explicitly paused fade-out releases without a future frame or resume');
+  assert.equal(events.filter(event => event.handle === pausedStop && event.type === 'cancelled').length, 1);
+  assert.equal(releases.filter(handle => handle === pausedStop).length, 1);
+
   const heldFade = connector.playNativeClip(clip, { finalPose: 'hold' });
   step(1);
   assert.equal(connector.getAction(heldFade).paused, true, 'native completion clamps the held action');
