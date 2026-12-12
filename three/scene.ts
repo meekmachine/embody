@@ -19,14 +19,20 @@ import {
 } from 'three';
 import type { ColorRepresentation, CoordinateSystem, Light, LightShadow, OrthographicCamera, RenderTarget, Texture } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { registerSceneRendering } from './sceneRenderingBinding';
 import { prepareModelSkinning } from './modelSkinning';
 import { disposeSceneBackground, setSceneBaseBackground } from './sceneBackground';
 import { endCharacterSceneVideoCaptures } from './sceneVideoCapture';
+import { CHARACTER_ENVIRONMENT_PRESET_IDS, createStudioEnvironment, type CharacterEnvironmentPresetId } from './studioEnvironment';
+
+export { CHARACTER_ENVIRONMENT_PRESETS, CHARACTER_ENVIRONMENT_PRESET_IDS, type CharacterEnvironmentPresetId } from './studioEnvironment';
+
+const DEFAULT_ENVIRONMENT = { environmentPreset: 'studio', environmentRotationDegrees: 0 } as const;
 
 export type DefaultCharacterLightingSettings = {
   envMapEnabled: boolean;
+  environmentPreset: CharacterEnvironmentPresetId;
+  environmentRotationDegrees: number;
   environmentIntensity: number;
   environmentBlur: number;
   exposure: number;
@@ -38,10 +44,10 @@ export type DefaultCharacterLightingSettings = {
 };
 
 export const DEFAULT_CHARACTER_LIGHTING_PRESETS = {
-  cleanStudio: { id: 'cleanStudio', label: 'Soft Studio', settings: { envMapEnabled: true, environmentIntensity: .24, environmentBlur: .04, exposure: 1.08, ambientIntensity: .32, keyIntensity: .52, fillIntensity: .18, rimIntensity: .08, shadowOpacity: .22 } },
-  softFill: { id: 'softFill', label: 'Soft Fill', settings: { envMapEnabled: true, environmentIntensity: .3, environmentBlur: .04, exposure: 1.1, ambientIntensity: .38, keyIntensity: .44, fillIntensity: .24, rimIntensity: .1, shadowOpacity: .18 } },
-  inspection: { id: 'inspection', label: 'Inspection', settings: { envMapEnabled: true, environmentIntensity: .45, environmentBlur: .035, exposure: 1.18, ambientIntensity: .48, keyIntensity: .58, fillIntensity: .32, rimIntensity: .14, shadowOpacity: .12 } },
-  contrast: { id: 'contrast', label: 'Contrast', settings: { envMapEnabled: true, environmentIntensity: .2, environmentBlur: .035, exposure: 1.08, ambientIntensity: .25, keyIntensity: .7, fillIntensity: .12, rimIntensity: .22, shadowOpacity: .28 } },
+  cleanStudio: { id: 'cleanStudio', label: 'Soft Studio', settings: { ...DEFAULT_ENVIRONMENT, envMapEnabled: true, environmentIntensity: .24, environmentBlur: .04, exposure: 1.08, ambientIntensity: .32, keyIntensity: .52, fillIntensity: .18, rimIntensity: .08, shadowOpacity: .22 } },
+  softFill: { id: 'softFill', label: 'Soft Fill', settings: { ...DEFAULT_ENVIRONMENT, envMapEnabled: true, environmentIntensity: .3, environmentBlur: .04, exposure: 1.1, ambientIntensity: .38, keyIntensity: .44, fillIntensity: .24, rimIntensity: .1, shadowOpacity: .18 } },
+  inspection: { id: 'inspection', label: 'Inspection', settings: { ...DEFAULT_ENVIRONMENT, envMapEnabled: true, environmentIntensity: .45, environmentBlur: .035, exposure: 1.18, ambientIntensity: .48, keyIntensity: .58, fillIntensity: .32, rimIntensity: .14, shadowOpacity: .12 } },
+  contrast: { id: 'contrast', label: 'Contrast', settings: { ...DEFAULT_ENVIRONMENT, envMapEnabled: true, environmentIntensity: .2, environmentBlur: .035, exposure: 1.08, ambientIntensity: .25, keyIntensity: .7, fillIntensity: .12, rimIntensity: .22, shadowOpacity: .28 } },
 } as const;
 
 export type DefaultCharacterLightingPresetId = keyof typeof DEFAULT_CHARACTER_LIGHTING_PRESETS;
@@ -180,6 +186,10 @@ const finite = (value: unknown, min: number, max: number, fallback: number) => {
 
 const normalize = (value: Partial<Record<keyof DefaultCharacterLightingSettings, unknown>>): DefaultCharacterLightingSettings => ({
   envMapEnabled: typeof value.envMapEnabled === 'boolean' ? value.envMapEnabled : DEFAULT_CHARACTER_LIGHTING_SETTINGS.envMapEnabled,
+  environmentPreset: CHARACTER_ENVIRONMENT_PRESET_IDS.find(id => id === value.environmentPreset) ?? DEFAULT_ENVIRONMENT.environmentPreset,
+  environmentRotationDegrees: typeof value.environmentRotationDegrees === 'number'
+    ? finite(value.environmentRotationDegrees, -180, 180, DEFAULT_ENVIRONMENT.environmentRotationDegrees)
+    : DEFAULT_ENVIRONMENT.environmentRotationDegrees,
   environmentIntensity: finite(value.environmentIntensity, 0, 1.5, DEFAULT_CHARACTER_LIGHTING_SETTINGS.environmentIntensity),
   environmentBlur: finite(value.environmentBlur, 0, .04, DEFAULT_CHARACTER_LIGHTING_SETTINGS.environmentBlur),
   exposure: finite(value.exposure, .6, 2.2, DEFAULT_CHARACTER_LIGHTING_SETTINGS.exposure),
@@ -249,13 +259,19 @@ function createMutableCharacterLighting(scene: Scene, initial: Partial<DefaultCh
     let revision = 0;
     let settings = normalize({ ...DEFAULT_CHARACTER_LIGHTING_SETTINGS, ...initial });
     lifetime.add(() => { scene.environment = null; active?.dispose(); active = null; });
-    const rebuild = (target: LightingRenderer) => {
+    const rebuild = (target: LightingRenderer, next = settings, nextRevision = revision) => {
       let environment: RenderTarget | null = null;
-      if (settings.envMapEnabled) {
-        const room = new RoomEnvironment();
-        try { environment = target.pmrem.fromScene(room, settings.environmentBlur); } finally { room.dispose(); }
+      if (next.envMapEnabled) {
+        const room = createStudioEnvironment(next.environmentPreset);
+        try {
+          environment = target.pmrem.fromScene(room, next.environmentBlur);
+        } finally {
+          room.dispose();
+        }
       }
-      target.environment?.dispose(); target.environment = environment; target.revision = revision;
+      target.environment?.dispose();
+      target.environment = environment;
+      target.revision = nextRevision;
     };
     const show = (target: LightingRenderer | null) => {
       if (target) {
@@ -265,6 +281,7 @@ function createMutableCharacterLighting(scene: Scene, initial: Partial<DefaultCh
       }
       scene.environment = target?.environment?.texture ?? null;
       scene.environmentIntensity = settings.envMapEnabled ? settings.environmentIntensity : 0;
+      scene.environmentRotation.y = MathUtils.degToRad(settings.environmentRotationDegrees);
       ambient.intensity = settings.ambientIntensity; key.intensity = settings.keyIntensity; fill.intensity = settings.fillIntensity; rim.intensity = settings.rimIntensity;
       const plane = scene.getObjectByName('shadowPlane') as Mesh | undefined;
       for (const material of plane ? (Array.isArray(plane.material) ? plane.material : [plane.material]) : []) if (material instanceof ShadowMaterial) material.opacity = settings.shadowOpacity;
@@ -280,9 +297,15 @@ function createMutableCharacterLighting(scene: Scene, initial: Partial<DefaultCh
     };
     const setSettings = (patch: Partial<DefaultCharacterLightingSettings>) => {
       if (closed || lifetime.isDisposed()) throw new Error('Character lighting has been disposed.');
-      const previous = settings; settings = normalize({ ...settings, ...patch }); revision++;
+      const next = normalize({ ...settings, ...patch });
+      const environmentChanged = settings.envMapEnabled !== next.envMapEnabled || (next.envMapEnabled
+        && (settings.environmentPreset !== next.environmentPreset || settings.environmentBlur !== next.environmentBlur));
+      // Finish generating the replacement before exposing the chosen preset.
+      if (!held && active && environmentChanged) rebuild(active, next, revision + 1);
+      settings = next;
+      revision++;
       if (!held) {
-        if (active && (previous.envMapEnabled !== settings.envMapEnabled || previous.environmentBlur !== settings.environmentBlur)) rebuild(active);
+        if (active) active.revision = revision;
         show(active);
       }
       listeners.forEach((listener) => listener({ ...settings })); return { ...settings };

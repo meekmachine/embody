@@ -59,6 +59,19 @@ switch during loading/preparation, and disposing while a renderer operation is
 pending. CI owns execution of the host lifecycle, morph-layout and scene-setting
 regressions; these checks are not evidence of completed browser acceptance.
 
+## Lighting environments
+
+`character.scene.lighting` and the lighting controller accept an
+`environmentPreset` of `studio`, `daylight`, `overcast`, `sunset`, or
+`interior`. The adapter generates these environments locally and filters them
+for physically based materials. The environment illuminates and reflects in
+the character while the scene/scenery still owns the visible background.
+`environmentRotationDegrees` rotates the lighting about the scene's vertical
+axis from −180° to 180°. `environmentIntensity` adjusts the contribution.
+With `envMapEnabled: false`, the controller retains these choices for the next
+time the environment is enabled. Existing settings without the new fields
+retain the Studio environment and a rotation of 0°.
+
 ## Scenery layouts and background ownership
 
 `createSceneSceneryRenderer({ scene, rendering, loadAsset, onError })` attaches
