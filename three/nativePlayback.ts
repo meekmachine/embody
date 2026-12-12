@@ -57,7 +57,7 @@ type Batch = { handle?: string; commands: Command[]; events: ThreeNativePlayback
 type NativeNotification = { type: 'completed' | 'cancelled' | 'error'; handle: string; message?: string };
 type PausedFade = { seconds: number; from: number; to: number; weight: number };
 type Resource = { clip: AnimationClip; action?: AnimationAction; binding: BoundPlayback; fadingOut?: boolean; pausedFade?: PausedFade; explicitlyPaused?: boolean; suspendedPaused?: boolean };
-type PendingBatch = { batch: Batch; nextCommand: number; clip?: AnimationClip; afterCommands?: () => void };
+type PendingBatch = { batch: Batch; nextCommand: number; released: string[]; clip?: AnimationClip; afterCommands?: () => void };
 type NativeInterpolant = { resultBuffer: unknown; settings?: unknown; valueSize: number };
 type NativeTrack = KeyframeTrack & { createInterpolant: ((buffer: unknown) => NativeInterpolant) & { isInterpolantFactoryMethodGLTFCubicSpline?: boolean } };
 type FadeInterpolant = { parameterPositions: ArrayLike<number>; sampleValues: { [index: number]: number }; evaluate(time: number): ArrayLike<number> };
@@ -104,6 +104,7 @@ export class ThreeNativePlaybackConnector {
   private flushingNotifications = false;
   private notificationScheduled = false;
   private sessionDisposed = false;
+  private disposing = false;
   private disposed = false;
   private readonly onError?: (error: Error) => void;
   private readonly onRelease?: (handle: string) => void;
@@ -263,21 +264,24 @@ export class ThreeNativePlaybackConnector {
   }
 
   dispose(): void {
-    if (this.disposed) return;
-    this.retryPending();
-    if (!this.sessionDisposed) {
-      const batch = this.session.dispose();
-      this.sessionDisposed = true;
-      this.dispatch(batch);
-    }
-    // A failed release throws above, leaving listeners, resources and session
-    // owned until a later dispose successfully retries the remaining effects.
-    this.binding.mixer.removeEventListener('finished', this.finished);
-    this.rendering.dispose();
-    this.notifications.length = 0;
-    this.listeners.clear();
-    this.session.free();
-    this.disposed = true;
+    if (this.disposed || this.disposing) return;
+    this.disposing = true;
+    try {
+      this.retryPending();
+      if (!this.sessionDisposed) {
+        const batch = this.session.dispose();
+        this.sessionDisposed = true;
+        this.dispatch(batch);
+      }
+      // A failed release throws above, leaving listeners, resources and session
+      // owned until a later dispose successfully retries the remaining effects.
+      this.binding.mixer.removeEventListener('finished', this.finished);
+      this.rendering.dispose();
+      this.notifications.length = 0;
+      this.listeners.clear();
+      this.session.free();
+      this.disposed = true;
+    } finally { this.disposing = false; }
   }
 
   private pauseFade(resource: Resource): void {
@@ -306,8 +310,14 @@ export class ThreeNativePlaybackConnector {
   }
 
   private beforeOperation(): void {
-    if (this.disposed || this.sessionDisposed) throw new Error('Native playback connector is disposed.');
+    const assertOpen = () => {
+      if (this.disposed || this.sessionDisposed || this.disposing) throw new Error('Native playback connector is disposed.');
+    };
+    assertOpen();
     this.retryPending();
+    // Successful cleanup can invoke an owner callback that disposes this
+    // connector. Never continue the waiting operation with its freed session.
+    assertOpen();
   }
 
   private retryPending(): void {
@@ -316,7 +326,7 @@ export class ThreeNativePlaybackConnector {
 
   private dispatch(serialized: string, clip?: AnimationClip, afterCommands?: () => void): Batch {
     const batch = JSON.parse(serialized) as Batch;
-    this.pending.push({ batch, nextCommand: 0, clip, afterCommands });
+    this.pending.push({ batch, nextCommand: 0, released: [], clip, afterCommands });
     this.drain();
     return batch;
   }
@@ -330,7 +340,7 @@ export class ThreeNativePlaybackConnector {
         while (pending.nextCommand < pending.batch.commands.length) {
           const command = pending.batch.commands[pending.nextCommand];
           try {
-            this.execute(command, pending.clip);
+            this.execute(command, pending.clip, pending.released);
           } catch (error) {
             // A release failure cannot be represented by a late terminal event.
             // Keep this command and its undelivered events available for retry.
@@ -343,7 +353,14 @@ export class ThreeNativePlaybackConnector {
         }
         pending.afterCommands?.();
         this.pending.shift();
-        // Commands have finished before any observer may reenter playback.
+        // Publish the completed batch (including a rebind) before owner hooks:
+        // a hook can reenter without retrying this release or its terminal events.
+        for (const handle of pending.released) {
+          try { this.onRelease?.(handle); } catch (error) {
+            const failure = asError(error);
+            queueMicrotask(() => { if (this.onError) this.onError(failure); else throw failure; });
+          }
+        }
         for (const event of pending.batch.events) {
           for (const listener of [...this.listeners]) {
             // An observer failure must not make a successful play look like an
@@ -362,7 +379,7 @@ export class ThreeNativePlaybackConnector {
     if (errors.length) throw errors[0];
   }
 
-  private execute(command: Command, preparedClip?: AnimationClip): void {
+  private execute(command: Command, preparedClip: AnimationClip | undefined, released: string[]): void {
     if (command.type === 'release') {
       const resource = this.resources.get(command.handle);
       if (!resource) return;
@@ -371,12 +388,9 @@ export class ThreeNativePlaybackConnector {
       resource.binding.mixer.uncacheClip(resource.clip);
       if (resource.action) this.actionHandles.delete(resource.action);
       this.resources.delete(command.handle);
-      // Releasing a completed held pose is not a second terminal event. The
-      // owning facade still needs to retire its resource bookkeeping.
-      try { this.onRelease?.(command.handle); } catch (error) {
-        const failure = asError(error);
-        queueMicrotask(() => { if (this.onError) this.onError(failure); else throw failure; });
-      }
+      // Held poses also need owner cleanup, without a second terminal event.
+      // Defer hooks until the successful batch is no longer in the retry queue.
+      released.push(command.handle);
       return;
     }
     if (command.type === 'replaceClip') {

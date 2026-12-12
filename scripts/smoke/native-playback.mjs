@@ -169,6 +169,182 @@ try {
 assert.equal(mixer.stats.actions.inUse, 0);
 assert.equal(mixer.stats.actions.total, 0, 'replacement and disposal release owned native actions');
 
+function replacementFixture(onRelease) {
+  const root = new Group(), object = new Object3D();
+  object.name = 'Target'; root.add(object);
+  const nativeMixer = new AnimationMixer(root), notifications = [];
+  const session = new wasm.NativePlaybackSession();
+  const playback = new ThreeNativePlaybackConnector(session, {
+    model: root, mixer: nativeMixer, inspection: new ThreeModelInspector().inspectModel(root), onRelease,
+  });
+  playback.rebind(root.uuid, 'replacement-errors');
+  playback.subscribe(event => notifications.push(event));
+  return { playback, nativeMixer, notifications, session };
+}
+
+// Owner cleanup may synchronously issue another native command. Its release
+// batch must already be retired, and its terminal notification remains one-shot.
+{
+  const order = [];
+  const f = replacementFixture(handle => {
+    order.push(['release', handle]);
+    f.playback.setTimeScale(1);
+  });
+  f.playback.subscribe(event => order.push([event.type, event.handle]));
+  try {
+    const predecessor = f.playback.playNativeClip(clip, { finalPose: 'hold' });
+    const replacement = f.playback.playNativeClip(clip, { replace: predecessor });
+    assert.deepEqual(order, [['release', predecessor], ['cancelled', predecessor]]);
+    f.playback.control(replacement, { type: 'stop' });
+    assert.deepEqual(order.slice(2), [['release', replacement], ['cancelled', replacement]]);
+    assert.equal(f.nativeMixer.stats.actions.total, 0);
+  } finally { f.playback.dispose(); }
+}
+
+// Rebind commits the new native binding before cleanup hooks can request work.
+{
+  const nextRoot = new Group(), nextTarget = new Object3D();
+  nextTarget.name = 'Target'; nextRoot.add(nextTarget);
+  const nextMixer = new AnimationMixer(nextRoot);
+  let requestAfterRebind = true, admitted;
+  const f = replacementFixture(() => {
+    if (!requestAfterRebind) return;
+    requestAfterRebind = false;
+    admitted = f.playback.playNativeClip(clip, { finalPose: 'hold' });
+    assert.equal(f.playback.getAction(admitted).getRoot(), nextRoot);
+  });
+  try {
+    const predecessor = f.playback.playNativeClip(clip);
+    f.playback.rebind(nextRoot.uuid, 'next-profile', {
+      model: nextRoot, mixer: nextMixer, inspection: new ThreeModelInspector().inspectModel(nextRoot),
+    });
+    assert.equal(f.playback.getAction(predecessor), undefined);
+    assert.equal(f.playback.getAction(admitted).getRoot(), nextRoot);
+    assert.equal(f.notifications.filter(event => event.handle === predecessor).length, 1);
+    assert.equal(f.nativeMixer.stats.actions.total, 0);
+  } finally { f.playback.dispose(); }
+  assert.equal(nextMixer.stats.actions.total, 0);
+}
+
+// A release callback can dispose the replacement and reenter dispose again.
+// No newly admitted action or Wasm session may be left behind or freed twice.
+{
+  const released = [];
+  const f = replacementFixture(handle => {
+    released.push(handle);
+    f.playback.dispose();
+    assert.throws(() => f.playback.playNativeClip(clip), /disposed/);
+  });
+  const free = f.session.free;
+  let frees = 0;
+  f.session.free = function () { frees++; return free.call(this); };
+  try {
+    const predecessor = f.playback.playNativeClip(clip);
+    const replacement = f.playback.playNativeClip(clip, { replace: predecessor });
+    assert.deepEqual(released, [predecessor, replacement]);
+    assert.equal(f.playback.getAction(replacement), undefined);
+    assert.equal(f.nativeMixer.stats.actions.total, 0);
+    assert.equal(frees, 1);
+    f.playback.dispose();
+    assert.equal(frees, 1);
+  } finally { f.playback.dispose(); }
+}
+
+// Activation errors keep the existing failure contract: cleanup both incoming
+// and outgoing resources, report the failed request, and never orphan an action.
+{
+  const { playback, nativeMixer, notifications } = replacementFixture();
+  const predecessor = playback.playNativeClip(clip, { finalPose: 'hold' });
+  const allocate = nativeMixer.clipAction;
+  nativeMixer.clipAction = function (...args) {
+    const action = allocate.apply(this, args);
+    action.play = () => { throw new Error('simulated native activation failure'); };
+    return action;
+  };
+  try {
+    assert.throws(() => playback.playNativeClip(clip, { replace: predecessor }), /simulated native activation failure/);
+    assert.equal(playback.getAction(predecessor), undefined);
+    assert.equal(notifications.filter(event => event.handle === predecessor && event.type === 'cancelled').length, 1);
+    const failure = notifications.find(event => event.type === 'error');
+    assert.match(failure?.message ?? '', /simulated native activation failure/);
+    assert.equal(playback.getAction(failure.handle), undefined);
+    assert.equal(nativeMixer.stats.actions.total, 0);
+  } finally { nativeMixer.clipAction = allocate; playback.dispose(); }
+}
+
+// If release must be retried, the successful activation is before the cursor:
+// retrying cleanup must neither allocate nor start the incoming action again.
+{
+  const { playback, nativeMixer, notifications } = replacementFixture();
+  const predecessor = playback.playNativeClip(clip, { finalPose: 'hold' });
+  const outgoing = playback.getAction(predecessor), stop = outgoing.stop;
+  let failRelease = true, activations = 0;
+  outgoing.stop = function () {
+    if (failRelease) { failRelease = false; throw new Error('simulated native release failure'); }
+    return stop.call(this);
+  };
+  const allocate = nativeMixer.clipAction;
+  nativeMixer.clipAction = function (...args) {
+    const action = allocate.apply(this, args), play = action.play;
+    action.play = function () { activations++; return play.call(this); };
+    return action;
+  };
+  try {
+    assert.throws(() => playback.playNativeClip(clip, { replace: predecessor }), /simulated native release failure/);
+    assert.equal(activations, 1);
+    assert.equal(notifications.length, 0, 'cleanup failure defers terminal callbacks');
+    playback.setTimeScale(1); // The next owning operation retries pending cleanup.
+    assert.equal(activations, 1);
+    assert.equal(playback.getAction(predecessor), undefined);
+    assert.equal(notifications.filter(event => event.handle === predecessor && event.type === 'cancelled').length, 1);
+    assert.equal(nativeMixer.stats.actions.inUse, 1);
+  } finally { nativeMixer.clipAction = allocate; playback.dispose(); }
+  assert.equal(nativeMixer.stats.actions.total, 0);
+}
+
+// Retried cleanup can itself dispose the connector. The waiting operation must
+// recheck ownership rather than proceed against the session that callback freed.
+{
+  const f = replacementFixture(() => f.playback.dispose());
+  const predecessor = f.playback.playNativeClip(clip), outgoing = f.playback.getAction(predecessor);
+  const stop = outgoing.stop;
+  let failRelease = true;
+  outgoing.stop = function () {
+    if (failRelease) { failRelease = false; throw new Error('retry before owner disposal'); }
+    return stop.call(this);
+  };
+  try {
+    assert.throws(() => f.playback.playNativeClip(clip, { replace: predecessor }), /retry before owner disposal/);
+    assert.throws(() => f.playback.setTimeScale(2), /disposed/);
+    assert.equal(f.nativeMixer.timeScale, 1);
+    assert.equal(f.nativeMixer.stats.actions.total, 0);
+  } finally { f.playback.dispose(); }
+}
+
+// Successful releases stay recorded across a later failure in the same batch,
+// so retry publishes each owner hook and cancellation once, after all cleanup.
+{
+  const released = [], f = replacementFixture(handle => released.push(handle));
+  const first = f.playback.playNativeClip(clip), second = f.playback.playNativeClip(clip);
+  const outgoing = f.playback.getAction(second), stop = outgoing.stop;
+  let failRelease = true;
+  outgoing.stop = function () {
+    if (failRelease) { failRelease = false; throw new Error('second release needs retry'); }
+    return stop.call(this);
+  };
+  try {
+    assert.throws(() => f.playback.dispose(), /second release needs retry/);
+    assert.equal(f.playback.getAction(first), undefined);
+    assert(f.playback.getAction(second));
+    assert.deepEqual(released, []);
+    assert.deepEqual(f.notifications, []);
+    f.playback.dispose();
+    assert.deepEqual(released, [first, second]);
+    assert.deepEqual(f.notifications.map(event => [event.type, event.handle]), [['cancelled', first], ['cancelled', second]]);
+    assert.equal(f.nativeMixer.stats.actions.total, 0);
+  } finally { f.playback.dispose(); }
+}
+
 // Post-mix physics shares the renderer clock and cannot prevent another
 // character's sample or native completion when its own input fails.
 {
